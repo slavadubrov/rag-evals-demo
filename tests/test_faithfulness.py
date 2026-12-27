@@ -22,4 +22,4 @@ def test_faithfulness_score_uses_heuristic_when_requested() -> None:
     answer = "Paris is the capital of France. Berlin is the capital of Spain."
     result = faithfulness(answer, context, use_heuristic=True)
     # First sentence supported, second is not.
-    assert 0.0 < result.score < 1.0
+    assert result.score is not None and 0.0 < result.score < 1.0

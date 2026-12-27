@@ -48,7 +48,7 @@ test:  ## pytest
 lint:  ## ruff + mypy
 	$(call banner,Lint)
 	$(UV) run python -m ruff check .
-	$(UV) run python -m mypy src
+	$(UV) run --locked --extra dev python -m mypy src
 
 fmt:  ## ruff format
 	$(call banner,Format)
@@ -58,3 +58,20 @@ clean:  ## Remove caches, artefacts, and the embedded Qdrant store
 	$(call banner,Clean)
 	rm -rf .venv .pytest_cache .mypy_cache .ruff_cache report.md report.json report data/cache qdrant_storage qdrant_bench __pycache__
 	find . -type d -name __pycache__ -exec rm -rf {} +
+
+.PHONY: setup format types scan check
+
+setup:
+	uv sync --locked
+
+format:
+	uv run --locked ruff check --fix .
+	uv run --locked ruff format .
+
+types:
+	uv run --locked --extra notebooks pyrefly check
+
+scan:
+	SKYLOS_NO_TELEMETRY=1 uv run --locked skylos . -a --gate --no-upload --no-clipboard --format concise
+
+check: lint types scan test

@@ -1,5 +1,14 @@
 # rag-evals
 
+![Find where a retrieval answer went wrong. Questions, retrieve and answer, metrics.](docs/workflow.svg)
+
+With [uv](https://docs.astral.sh/uv/) and Make, run these commands from the repository root. Python 3.14 is the default.
+
+```sh
+make setup
+make test
+```
+
 Companion code for [RAG Evaluation Metrics: Retrieval, Reranking, Generation](https://slavadubrov.github.io/blog/2026/05/10/rag-evaluation-metrics/). A small, inspectable RAG evaluation demo. It separates **retrieval quality on SciFact**, **generation quality on labeled synthetic QA**, and **offline contract checks**. The scores describe these datasets, not production readiness.
 
 Python 3.12+, [uv](https://docs.astral.sh/uv/), embedded Qdrant, native OpenAI SDK. No service or Docker is required.

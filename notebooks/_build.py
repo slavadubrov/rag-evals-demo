@@ -514,6 +514,7 @@ nb08 = [
     code(
         """
         import pandas as pd
+        from IPython.display import display
         if "retrieval" in result:
             df = pd.DataFrame([result["retrieval"]])
             display(df.T.rename(columns={0: "value"}))

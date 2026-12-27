@@ -64,8 +64,10 @@ def run_suite(
                     except Exception as exc:
                         errors.append({"qid": qid, "error_type": type(exc).__name__})
                     tracers.append(tr)
-                out["retrieval"] = asdict(rmetrics.evaluate_runs(runs, gold, k=k))
-                out["retrieval"]["errors"] = errors
+                out["retrieval"] = {
+                    **asdict(rmetrics.evaluate_runs(runs, gold, k=k)),
+                    "errors": errors,
+                }
                 out["latency"] = {s: asdict(v) for s, v in latency.summarise(tracers).items()}
             if suite in {"all", "filter"}:
                 rows = load_cases(settings.golden_dir / "filter_aware.jsonl")[:limit]
@@ -77,16 +79,12 @@ def run_suite(
                 ):
                     raise ValueError("Stale filter gold: run make golden")
                 inputs["filter"] = rows
-                out["filter_exclusion"] = asdict(
-                    fx.rate_against_survivors(rows, store.survivor_ids)
-                )
-                out["filter_exclusion"]["population"] = (
-                    "synthetic non-security predicate corruption"
-                )
                 clean = [r for r in rows if not r.get("corrupted", False)]
-                out["filter_exclusion"]["clean"] = asdict(
-                    fx.rate_against_survivors(clean, store.survivor_ids)
-                )
+                out["filter_exclusion"] = {
+                    **asdict(fx.rate_against_survivors(rows, store.survivor_ids)),
+                    "population": "synthetic non-security predicate corruption",
+                    "clean": asdict(fx.rate_against_survivors(clean, store.survivor_ids)),
+                }
     if suite in {"all", "generation", "offline"}:
         generator = LLM(
             generator_model or settings.rag_evals_default_model, mode="live" if live else "mock"

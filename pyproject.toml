@@ -67,3 +67,9 @@ ignore_missing_imports = true
 testpaths = ["tests"]
 addopts = "-q"
 filterwarnings = ["ignore::DeprecationWarning", "ignore::UserWarning"]
+
+[dependency-groups]
+dev = ["ruff", "pyrefly", "skylos", "pytest"]
+
+[tool.uv]
+exclude-newer = "7 days"
