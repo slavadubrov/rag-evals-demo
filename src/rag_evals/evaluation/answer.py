@@ -9,7 +9,7 @@ from rag_evals.generation.rag import extract_citations
 
 
 def normalize(text: str) -> str:
-    text = re.sub(r"\[[^\]]*\]", "", text.lower())
+    text = re.sub(r"\[[^\]]*\]", " ", text.lower())
     return " ".join(re.findall(r"\w+", text))
 
 

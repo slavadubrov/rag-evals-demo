@@ -16,7 +16,7 @@ DOMAINS = ("biomed", "clinical", "public-health")
 
 
 def _bucket(doc_id: str, salt: str, options: tuple[str, ...]) -> str:
-    h = hashlib.sha1(f"{salt}:{doc_id}".encode()).digest()
+    h = hashlib.sha1(f"{salt}:{doc_id}".encode(), usedforsecurity=False).digest()
     return options[h[0] % len(options)]
 
 

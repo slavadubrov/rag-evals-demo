@@ -23,7 +23,7 @@ from rag_evals.types import Chunk, RetrievalHit
 
 
 def _stable_uuid(chunk_id: str) -> str:
-    h = hashlib.sha1(chunk_id.encode()).digest()
+    h = hashlib.sha1(chunk_id.encode(), usedforsecurity=False).digest()
     return str(uuid.UUID(bytes=h[:16]))
 
 

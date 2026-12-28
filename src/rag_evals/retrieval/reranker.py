@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from rag_evals.config import settings
 from rag_evals.types import RetrievalHit
+
+if TYPE_CHECKING:
+    from sentence_transformers.base.modality_types import PairInput
 
 
 class CrossEncoderReranker:
@@ -22,7 +27,7 @@ class CrossEncoderReranker:
     ) -> list[RetrievalHit]:
         if not hits:
             return []
-        pairs = [(query, h.text or "") for h in hits]
+        pairs: list[PairInput] = [(query, h.text or "") for h in hits]
         scores = self.model.predict(pairs).tolist()
         rescored = [
             RetrievalHit(

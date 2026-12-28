@@ -1,5 +1,16 @@
 # rag-evals
 
+![Find where a retrieval answer went wrong. Questions, retrieve and answer, metrics.](docs/workflow.svg)
+
+The lockfile pins the [Pillow security fix](https://github.com/python-pillow/Pillow/commit/f1d7ae17507a9131ee5f7599dd045a6ef4d40e08) until a patched wheel is available. Install Git, a C compiler and the JPEG and zlib development headers before running uv. On Ubuntu, run `sudo apt install git build-essential libjpeg-dev zlib1g-dev`. On macOS, install the Xcode command line tools and run `brew install jpeg-turbo`.
+
+With [uv](https://docs.astral.sh/uv/) and Make, run these commands from the repository root. Python 3.14 is the default.
+
+```sh
+make setup
+make test
+```
+
 Companion code for [RAG Evaluation Metrics: Retrieval, Reranking, Generation](https://slavadubrov.github.io/blog/2026/05/10/rag-evaluation-metrics/). A small, inspectable RAG evaluation demo. It separates **retrieval quality on SciFact**, **generation quality on labeled synthetic QA**, and **offline contract checks**. The scores describe these datasets, not production readiness.
 
 Python 3.12+, [uv](https://docs.astral.sh/uv/), embedded Qdrant, native OpenAI SDK. No service or Docker is required.

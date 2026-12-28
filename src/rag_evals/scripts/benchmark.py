@@ -199,7 +199,7 @@ def _eval_retrieval(rows: list[dict[str, Any]], retriever, *, k: int = 10) -> di
             hits = retriever(r["query"], limit=k * 3)
             runs[r["qid"]] = [h.doc_id for h in hits]
         except Exception:
-            pass  # Missing runs remain in the metric denominator.
+            runs[r["qid"]] = []  # Keep the query in the metric denominator.
         gold[r["qid"]] = r["gold_doc_ids"]
     m = evaluate_runs(runs, gold, k=k)
     return asdict(m)
@@ -467,7 +467,7 @@ def main(
             result.embedding_sweep = embedding_sweep(docs, rows)
     if not skip_llm and live:
         result.settings["calibration"] = calibrate(LLM(settings.rag_evals_judge_model, mode="live"))
-        result.llm_sweep, result.pairwise = llm_sweep([{}] * n_llm_queries)
+        result.llm_sweep, result.pairwise = llm_sweep([{} for _ in range(n_llm_queries)])
     result.settings["provenance"] = provenance(inputs)
     write_report(out / "benchmark.md", serialise(result), render_markdown(result))
     typer.echo(f"wrote {out / 'benchmark.md'}")
