@@ -95,7 +95,7 @@ def test_iterative_budgets_preserve_authorization():
         ["a", "b", "c"], retrieve, predicates={"tenant": "original"}, max_calls=2
     )
     assert result.calls == 2 and result.stop_reason == "call_budget"
-    assert seen == [{"tenant": "original"}] * 2
+    assert seen == [{"tenant": "original"} for _ in range(2)]
 
 
 def test_rerankers_share_one_candidate_pool():

@@ -23,7 +23,7 @@ class InvalidResponse(ValueError):
 
 def _hash_prompt(messages: list[dict[str, Any]], model: str) -> str:
     return hashlib.sha1(
-        json.dumps({"m": model, "msgs": messages}, sort_keys=True).encode()
+        json.dumps({"m": model, "msgs": messages}, sort_keys=True).encode(), usedforsecurity=False
     ).hexdigest()
 
 

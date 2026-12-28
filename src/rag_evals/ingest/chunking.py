@@ -13,6 +13,14 @@ from itertools import pairwise
 from rag_evals.types import Chunk, Document
 
 
+def _split_position(text: str, lower: int, end: int, separators: tuple[str, ...]) -> int:
+    for sep in separators:
+        cut = text.rfind(sep, lower, end)
+        if cut >= 0:
+            return cut + len(sep)
+    return end
+
+
 def recursive_split(
     text: str,
     *,
@@ -26,7 +34,7 @@ def recursive_split(
     order, splits the longest pieces, then merges adjacent fragments back
     up to ``target_tokens``.
     """
-    if target_tokens <= 0 or not 0 <= overlap_tokens < target_tokens:
+    if not 0 <= overlap_tokens < target_tokens:
         raise ValueError("Require target_tokens > 0 and 0 <= overlap_tokens < target_tokens")
     if any(not sep for sep in separators):
         raise ValueError("Separators must be nonempty")
@@ -37,11 +45,8 @@ def recursive_split(
     while start < len(text):
         end = min(start + target_chars, len(text))
         if end < len(text):
-            for sep in separators:
-                cut = text.rfind(sep, start + max(overlap_chars + 1, target_chars // 2), end)
-                if cut >= 0:
-                    end = cut + len(sep)
-                    break
+            lower = start + max(overlap_chars + 1, target_chars // 2)
+            end = _split_position(text, lower, end, separators)
         if piece := text[start:end].strip():
             chunks.append(piece)
         if end == len(text):
