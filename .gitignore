@@ -16,26 +16,23 @@ __pycache__/
 
 # Caches
 .pytest_cache/
-.mypy_cache/
 .ruff_cache/
+.skylos/
 
 # Build
 dist/
 build/
 *.egg-info/
 
-# Eval artefacts
-report.md
-report.json
+# SciFact and the query files that `make index` writes
 data/cache/
 data/golden/*.jsonl
 
 # Notebooks
 .ipynb_checkpoints/
 
-# Qdrant local volume
+# The search index
 qdrant_storage/
-qdrant_bench/
 
-# Benchmark report
+# Reports of the commands
 report/
