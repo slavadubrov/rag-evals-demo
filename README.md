@@ -1,132 +1,156 @@
-# rag-evals
+# rag-evals-demo
 
-![Find where a retrieval answer went wrong. Questions, retrieve and answer, metrics.](docs/workflow.svg)
+Score each part of a RAG system on its own: the search, the metadata filter and the answer.
 
-The lockfile pins the [Pillow security fix](https://github.com/python-pillow/Pillow/commit/f1d7ae17507a9131ee5f7599dd045a6ef4d40e08) until a patched wheel is available. Install Git, a C compiler and the JPEG and zlib development headers before running uv. On Ubuntu, run `sudo apt install git build-essential libjpeg-dev zlib1g-dev`. On macOS, install the Xcode command line tools and run `brew install jpeg-turbo`.
+A wrong answer can come from the search, from a filter or from the model. This repository computes
+the scores that tell these cases apart, in plain Python that you can read and copy. It is the code
+for the article
+[RAG Evaluation Metrics: Retrieval, Reranking, Generation](https://slavadubrov.com/blog/2026/05/10/rag-evaluation-metrics/).
+The search runs on SciFact, 5,183 scientific abstracts with 300 labeled queries. The answer checks
+run on five short questions that come with the repository.
 
-With [uv](https://docs.astral.sh/uv/) and Make, run these commands from the repository root. Python 3.14 is the default.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/six-checks.dark.svg">
+  <img alt="Six checks in code find three wrong answers: 14 days from another product, a source that does not exist, and a refusal. They miss a “not”: a correct sentence and its opposite pass the same checks." src="docs/diagrams/six-checks.svg" width="840">
+</picture>
 
-```sh
+## Score answers without a key
+
+You need [uv](https://docs.astral.sh/uv/) and Make. The packages take 570 MB on disk. This part
+needs no API key and calls no model.
+
+```bash
+git clone https://github.com/slavadubrov/rag-evals-demo
+cd rag-evals-demo
 make setup
-make test
+make offline
 ```
 
-Companion code for [RAG Evaluation Metrics: Retrieval, Reranking, Generation](https://slavadubrov.github.io/blog/2026/05/10/rag-evaluation-metrics/). A small, inspectable RAG evaluation demo. It separates **retrieval quality on SciFact**, **generation quality on labeled synthetic QA**, and **offline contract checks**. The scores describe these datasets, not production readiness.
-
-Python 3.12+, [uv](https://docs.astral.sh/uv/), embedded Qdrant, native OpenAI SDK. No service or Docker is required.
-
-## Start without API calls
-
-```bash
-uv sync --extra dev
-# Only if you do not already have .env:
-cp -n .env.example .env
-make test
-make lint
-uv run python -m rag_evals.evaluation.runner --suite offline --report report/offline.md
-```
-
-The offline suite replays five committed QA answers and checks deterministic metrics. It downloads no corpus or models and makes no API calls after dependencies are installed. It does **not** measure an LLM. Unrecorded mock judgments are invalid, never invented scores.
-
-## Evaluate with OpenAI
-
-Set `OPENAI_API_KEY` in `.env`. The default generator and SGR judge are `gpt-5.6-luna`; use `gpt-5.6-terra` for a separate model comparison. Existing `.env` model settings override defaults. No Anthropic or Gemini key is used.
-
-```bash
-uv run python -m rag_evals.scripts.probe_models gpt-5.6-luna gpt-5.6-terra
-uv run python -m rag_evals.evaluation.runner \
-  --suite generation --live --report report/generation.md
-# Explicit alternative judge:
-uv run python -m rag_evals.evaluation.runner \
-  --suite generation --live --judge-model gpt-5.6-terra --report report/terra.md
-```
-
-Each live generation run first evaluates six labeled support/contradiction fixtures, then the heldout QA split. The five QA cases include answerable questions, missing information, and conflicting sources. Calibration accuracy is reported; these hand-authored checks are not a human-panel validation study. Two OpenAI models still share provider biases.
-
-`--live` is required by the CLI. `LLM_TIMEOUT`, `LLM_MAX_TOKENS`, and `LLM_MAX_CALLS` bound each adapter instance; retries are disabled. Each judgment can require several calls. Provider failures, refusals, truncations, malformed schemas and unsupported evidence quotes remain visible as invalid results. Reports retain token usage and elapsed time; `cost_usd=null` means unpriced, not free. No streaming TTFT is measured.
-
-## Evaluate retrieval
-
-```bash
-make index       # Downloads pinned SciFact and embedding weights; builds local Qdrant and gold files
-make eval        # Retrieval + filter diagnostics + generation fixture replay
-# Add live generation to the same report:
-uv run python -m rag_evals.evaluation.runner --suite all --live --report report/all.md
-# An explicit retrieval depth:
-uv run python -m rag_evals.evaluation.runner --suite retrieval --k 5 --limit 30
-```
-
-The first index build needs network access, disk space and CPU time. Subsequent evaluation uses local caches. Ingest requires an empty collection to prevent stale chunks from surviving a rebuild. Set a fresh `QDRANT_PATH` or `QDRANT_COLLECTION` to rebuild. An incompatible vector dimension, distance or BM25 IDF configuration is rejected. Do not run two processes against the same embedded path simultaneously. Store ownership is explicit; use `with QdrantStore() as store` when composing components.
-
-Execution failures fail the command. Quality thresholds are opt-in via `--quality-gates`, and must be calibrated on your development data. The Recall threshold applies only at k=10. Deliberately corrupted filter cases are diagnostics; only the clean subset is eligible for its quality gate. Authorization gold is immutable and excludes unauthorized documents from the false-exclusion denominator.
-
-## Metrics and their limits
-
-| Layer | Measures | Interpretation |
-| --- | --- | --- |
-| Retrieval | Recall@k, Precision@k, Hit@k, nDCG@k, MRR, MAP, universe coverage | Binary document qrels; deduplicate chunks; missing queries score zero. MRR/MAP use returned depth. |
-| Filters | False exclusion; predicate precision/recall/F1 | Synthetic tenant/locale/domain metadata; search corruption never changes authorization. |
-| Deterministic answers | Exact match, token F1, lexical nugget coverage, abstention correctness | Lexical agreement does not establish semantic correctness. |
-| Citations | ID validity, gold-document recall, SGR citation-set support | Semantic support uses the union of cited passages, not per-sentence attribution. |
-| SGR judge | Atomic-claim faithfulness, answer relevance, correctness, semantic nugget coverage, context nugget recall | Strict schema and short evidence observations; still fallible judgments. No claims is N/A. |
-| Comparison | Both pairwise orders, swap consistency, slot bias | Invalid calls are not ties. This does not isolate self-preference or verbosity bias. |
-| Diagnostics | Gold at first/middle/last; rerankers on identical candidate pools; bounded iterative retrieval | Explicit library experiments, not automatic claims about model quality. |
-| Statistics | Query bootstrap 95% intervals; attempted/scored/missing/invalid counts | Small synthetic samples provide descriptive intervals, not release guarantees. |
-| Telemetry | Request latency, stage p50/p95/p99, API token usage | Non-streaming latency; cost is unknown unless priced separately. |
-
-SGR means schema-guided reasoning: observations and evidence precede a bounded decision in a provider-constrained schema, then Pydantic validates the response. It does not request private chain of thought. `g_eval()` is a compatibility alias for pointwise scoring, **not** the probability-weighted G-Eval algorithm. See [judge contracts](docs/metrics/llm-as-judge.md).
-
-## Benchmarks
-
-```bash
-make benchmark  # Chunking and embedding sweeps; no paid calls
-uv run python -m rag_evals.scripts.benchmark \
-  --skip-chunking --skip-embedding --live --n-llm-queries 5
-```
-
-Each indexing variant uses a fresh collection and the same corpus slice/query population. The LLM arm compares Luna and Terra on the same fixed-context heldout QA cases. Pairwise evaluation mirrors both presentation orders and reports unpaired and invalid cases separately. Means are conditional on valid scores. Skipped arms stay absent; older results are never silently merged into a fresh report.
-
-Results are written to Markdown and JSON under `report/`. JSON includes row-level evidence, counts, confidence intervals, requested/resolved model identifiers, prompt/suite versions, source/dataset hashes and dependency versions. Keep the JSON alongside any published numbers. Corpus and qrels revisions are pinned in `data/scifact.py`.
-
-## Follow and extend the code
+`make offline` scores the answers stored in
+[`data/fixtures/generation.jsonl`](data/fixtures/generation.jsonl). They are right, so each check
+prints 1.000. Now make one wrong: in the line `test-1`, replace `90 days [logs].` with
+`14 days [other].` and run the command again. Four scores fall:
 
 ```text
-src/rag_evals/
-  data/          pinned SciFact loader, deterministic metadata and gold builders
-  ingest/        bounded separator-aware chunking and embedding batches
-  index/         Qdrant schema, storage lifecycle and exact metadata filters
-  retrieval/     dense, BM25, document-level RRF, reranking, bounded query expansion
-  generation/    OpenAI adapter, prompts, structured answer and citation validation
-  evaluation/    pure metrics, SGR judges, runners, reports and provenance
-  scripts/       indexing, model access probe, comparison sweeps
+| check         | mean  | answers scored | invalid |
+| ------------- | ----- | -------------- | ------- |
+| Exact match   | 0.667 | 3              | 0       |
+| Word overlap  | 0.833 | 3              | 0       |
+| Expected fact | 0.667 | 3              | 0       |
+| Refusal       | 1.000 | 5              | 0       |
+| Source exists | 1.000 | 3              | 0       |
+| Right source  | 0.667 | 3              | 0       |
 ```
 
-Follow `evaluation/runner.py` → retriever or `evaluation/generation.py` → metric → report. Modules accept retrievers, rerankers or LLM instances directly; there is no plugin framework. Add a metric as a pure function where possible, define N/A and invalid behavior, add one meaningful regression check, then wire it into aggregation/reporting.
+For the other two questions the right answer is “I don't know.” Only the refusal check scores them.
 
-To add QA cases, append records to `data/fixtures/generation.jsonl` with unique `qid`, `split`, evidence `context`, `reference_answers`, nugget aliases, `answerable`, `gold_doc_ids`, and `fixture_answer`. Keep calibration and heldout IDs disjoint; use your own human-reviewed data before drawing domain conclusions. SciFact abstracts in `data/golden/generation.jsonl` are evidence excerpts, never reference answers.
+## Commands
 
-For reranker experiments use `evaluation.reranking.compare_rerankers(rows, retrieve, {name: reranker})`: retrieval happens once and every reranker receives the same candidate pool. Pass model IDs to `CrossEncoderReranker(model_name=...)`. For iterative retrieval, `retrieve_iteratively()` accepts explicit query reformulations, immutable predicates and call/time/token/input budgets; it does not invent an agent planner. The blocking retriever needs its own timeout.
+| Command | Needs | What you get |
+| --- | --- | --- |
+| `make offline` | nothing | Six checks on the stored answers |
+| `make live` | an OpenAI key, less than $0.30 | New answers, the same checks and six scores from a judge |
+| `make index` | 80 MB of downloads, 3 minutes | The SciFact index for the next two commands |
+| `make eval` | the index, 1 minute | Scores and latency of hybrid search, and the filter score |
+| `make compare` | the index, 90 seconds | Dense, BM25 and hybrid search side by side |
+| `make benchmark` | 300 MB for two more models | Four chunk settings and three embedding models on 800 documents |
 
-[Architecture](docs/architecture.md) · [Corpus](docs/corpus.md)
+The times are from an Apple M5 Max without a GPU. `make eval-fast` scores 50 queries in 15 seconds.
+Each command writes a Markdown and a JSON report to `report/`.
 
-## Notebooks and checks
+A command ends with exit code 1 if a query gets no result, an answer fails or a judgment is invalid.
+With `--quality-gates` it also fails below the limits in [`.env.example`](.env.example). This run
+fails, because Recall@10 on SciFact is 0.845 and the limit is 0.85:
 
 ```bash
-uv sync --all-extras
-uv run python notebooks/_build.py  # Regenerate notebooks from their source
-make index                       # Required by notebooks 00–04 and 08
-make benchmark                   # Required by notebook 09
-make nb                          # Mock backend: examples, not model-quality evidence
-make test
-make lint
-uv run python -m ruff format --check src tests
+uv run python -m rag_evals.evaluation.runner --suite retrieval --quality-gates
 ```
 
-Notebooks are optional walkthroughs; CLI and tests define the executable contracts. CI runs lint, typing, tests and offline replay without API credentials. Code style is checked with Ruff and mypy.
+## How the judge decides
 
-## Sources
+For `make live`, copy `.env.example` to `.env` and add your key. A run makes about 41 calls with at
+most 4,096 output tokens each. At the prices of December 2026, that costs less than $0.30.
 
-- [OpenAI Luna model](https://developers.openai.com/api/docs/models/gpt-5.6-luna) and [Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs).
-- [Ragas metric taxonomy](https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/): this demo has small explicit evaluators, not a Ragas dependency or a claim of algorithmic equivalence.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/one-live-question.dark.svg">
+  <img alt="One question costs nine model calls: one writes the answer and eight judge it. A claim counts as supported only if the code finds the quote of the judge in the passages. Otherwise the verdict is invalid, the answer has no score and the command ends with exit code 1." src="docs/diagrams/one-live-question.svg" width="840">
+</picture>
 
-MIT. Companion code for [RAG Evaluation Metrics: Retrieval, Reranking, Generation](https://slavadubrov.github.io/blog/2026/05/10/rag-evaluation-metrics/).
+If the judge invents its evidence, the command fails and the verdict does not count in the mean. The
+rule is in [`faithfulness.py`](src/rag_evals/evaluation/faithfulness.py). Before the first question,
+the judge checks six claims with a known verdict, for example “Backups are included.” against the
+text “Backups are not included.” The report shows how many it got right.
+
+## Results on SciFact
+
+| Search | Found, of 300 | Recall@10 | nDCG@10 |
+| --- | --- | --- | --- |
+| Dense, `bge-small-en-v1.5` | 255 | 0.836 | 0.725 |
+| BM25 | 242 | 0.787 | 0.669 |
+| Hybrid, both merged | 257 | 0.845 | 0.720 |
+
+A query counts as found if a relevant document is among its first ten results. Hybrid search finds
+two more than dense search. Behind this small difference, 22 queries changed:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/scifact-merge.dark.svg">
+  <img alt="Merging BM25 into dense search helps 12 of 300 queries and hurts 10. A first place in one list scores 0.0164. Place 50 in both lists scores 0.0182 and comes first." src="docs/diagrams/scifact-merge.svg" width="840">
+</picture>
+
+`make compare` prints these 22 queries. In all ten lost queries, the document is not among the 50
+results of BM25. The places for all 300 queries are in
+[`docs/results/scifact-search.json`](docs/results/scifact-search.json). The means are close together:
+the 95% interval for the recall of dense search goes from 0.79 to 0.88.
+
+`make eval` also reports that 30% of the queries lose their document to a filter. The test data
+cause this: 94 of the 300 queries have a wrong filter, so that the score has something to find.
+
+## Use your own data
+
+If you have search results already, you need one function and no index:
+
+```python
+from rag_evals.evaluation.retrieval import evaluate_runs
+
+found = {"q1": ["d8", "d3", "d1"], "q2": ["d2", "d6", "d4"]}  # best result first
+relevant = {"q1": ["d3"], "q2": ["d7", "d2"]}
+m = evaluate_runs(found, relevant, k=3)
+print(f"Recall@3 {m.recall_at_k:.2f}, MRR {m.mrr:.2f}, nDCG@3 {m.ndcg_at_k:.2f}")
+# Recall@3 0.75, MRR 0.75, nDCG@3 0.62
+```
+
+[`data/README.md`](data/README.md) shows how to add your own questions and how to search your own
+documents with the same commands.
+
+## Notebooks
+
+`make nb NB=notebooks/05*.ipynb` runs a notebook and writes the result to `report/notebooks/`. To
+open all of them, use `uv run --extra notebooks jupyter lab notebooks`.
+
+| Notebook | Shows | Run first |
+| --- | --- | --- |
+| 00 | What is in the index | `make index` |
+| 01 | Ranking metrics, first for four queries that you can check by hand | `make index` |
+| 02, 03 | Hybrid search and reranking. 03 needs `uv sync --all-extras` and a 2.3 GB model | `make index` |
+| 04 | Filters that remove the right document | `make index` |
+| 05, 06 | Faithfulness, and the place of the right passage, without a model | nothing |
+| 07 | A judge that prefers the first of two answers, without a model | nothing |
+| 08 | All results of a run | `make index` |
+| 09 | Chunk settings and embedding models | `make benchmark` |
+
+## Limits
+
+- The five questions are invented and short. They test the scores, not a model.
+- Each question brings its own passages. No score covers the full way from a query to an answer.
+- The model that answers and the judge are both from OpenAI and can share errors.
+- Scores on scientific abstracts do not tell you how a search works on your documents.
+- The reports count tokens. They do not calculate the cost.
+- Only one process can open the index. Close a notebook before you run `make eval`.
+
+## Development
+
+`make check` runs Ruff, Pyrefly, Skylos and the tests. The tests need no key and no network.
+`make help` lists all commands. To change a notebook, edit `notebooks/_build.py` and run it.
+
+[All scores](docs/metrics.md) · [How it works](docs/how-it-works.md) · [The data](data/README.md) ·
+[MIT License](LICENSE)
