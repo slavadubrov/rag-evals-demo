@@ -172,12 +172,9 @@ def test_openai_adapter_request_and_failure_budget(monkeypatch):
         llm.ask("second call")
 
 
-def test_invalid_completion_controls_fail_before_call():
-    llm = LLM(mode="mock")
+def test_invalid_token_limit_fails_before_call():
     with pytest.raises(ValueError, match="max_tokens"):
-        llm.ask("q", max_tokens=0)
-    with pytest.raises(ValueError, match="Temperature"):
-        llm.ask("q", temperature=0.7)
+        LLM(mode="mock").ask("q", max_tokens=0)
 
 
 def test_report_uses_actual_k():

@@ -1,4 +1,4 @@
-"""One bounded structured call per model; reports identifiers and status, never keys."""
+"""Check which models your key can call, with one small request for each model."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ def main(
     models: list[str] = typer.Argument(...),  # noqa: B008
     out: Path = Path("report/model-probe.json"),
 ) -> None:
+    """Call each model once and print the status. This costs money."""
     rows: list[dict] = []
     for model in models:
         try:

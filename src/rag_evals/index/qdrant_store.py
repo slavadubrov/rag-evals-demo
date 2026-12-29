@@ -1,7 +1,6 @@
-"""Thin Qdrant client wrapper with named dense + sparse vectors.
+"""One Qdrant collection with a dense and a BM25 vector for each chunk.
 
-Encapsulates collection bootstrap, upsert, and the two search modes (dense,
-sparse). Hybrid is fused client-side in ``rag_evals.retrieval.hybrid_rrf``.
+This module writes the chunks and runs both searches. ``retrieval/hybrid_rrf.py`` merges them.
 """
 
 from __future__ import annotations
@@ -28,10 +27,9 @@ def _stable_uuid(chunk_id: str) -> str:
 
 
 class QdrantStore:
-    """Wraps a Qdrant collection with named dense + sparse vectors.
+    """Opens the local folder ``settings.qdrant_path``. No server is needed.
 
-    Defaults to embedded mode against ``settings.qdrant_path`` (a local file).
-    Pass ``url=...`` or set ``QDRANT_URL`` to use a server instead.
+    Only one process can open the folder. Pass ``url`` or set ``QDRANT_URL`` to use a server.
     """
 
     def __init__(
@@ -53,7 +51,14 @@ class QdrantStore:
             self.path = path or str(settings.qdrant_path)
             self.client = QdrantClient(path=self.path)
 
+    def reset(self) -> None:
+        """Delete the collection and create it again, empty."""
+        if self.client.collection_exists(self.collection):
+            self.client.delete_collection(self.collection)
+        self.ensure_collection()
+
     def ensure_collection(self) -> None:
+        """Create the collection, or check that the existing one fits."""
         if self.client.collection_exists(self.collection):
             params = self.client.get_collection(self.collection).config.params
             vectors = params.vectors
@@ -170,9 +175,7 @@ class QdrantStore:
         return [self._to_hit(p) for p in results]
 
     def survivor_ids(self, predicates: dict[str, object]) -> set[str]:
-        """All doc IDs that pass ``predicates`` — used by the filter
-        false-exclusion harness. Scrolls without vector search.
-        """
+        """The ids of all documents that pass the filter, read without a vector search."""
         flt = self._build_filter(predicates)
         out: set[str] = set()
         offset = None

@@ -1,4 +1,4 @@
-"""Compare rerankers on one materialized candidate pool per query."""
+"""Compare rerankers on the same results: the search runs only once per query."""
 
 from collections.abc import Callable, Sequence
 from dataclasses import asdict

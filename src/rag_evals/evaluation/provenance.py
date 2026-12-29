@@ -1,4 +1,6 @@
-"""Safe run identity: input/source hashes and metric definitions, never secrets."""
+"""What a report needs so that you can compare two runs: hashes of the data, the code and uv.lock,
+versions and definitions. It never has a key.
+"""
 
 from __future__ import annotations
 

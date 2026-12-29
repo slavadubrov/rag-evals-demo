@@ -1,30 +1,24 @@
-"""Retrieval metrics: Recall@k, Precision@k, MRR, nDCG@k, MAP, Hit Rate@k, Coverage.
+"""Ranking metrics: Recall@k, Precision@k, Hit@k, nDCG@k, MRR, MAP and coverage.
 
-Reproduces the article's Part 4 code block; the harness in `tests/test_retrieval_metrics.py`
-asserts the exact numbers (Recall@5=0.750, MRR=0.625, nDCG@5=0.627).
+A document is relevant or not; there are no grades. ``tests/test_retrieval_metrics.py`` checks the
+example of the article: Recall@5 = 0.750, MRR = 0.625, nDCG@5 = 0.627.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from math import log2
 from statistics import mean
 
+from rag_evals.evaluation.latency import Tracer
 from rag_evals.evaluation.statistics import bootstrap_mean
+from rag_evals.types import RetrievalHit
 
 
 def _unique(ranked: Sequence[str]) -> list[str]:
-    """Drop chunk-level duplicates so doc-level metrics aren't inflated by
-    multiple chunks of the same document landing in the top-k.
-    """
-    seen: set[str] = set()
-    out: list[str] = []
-    for d in ranked:
-        if d not in seen:
-            seen.add(d)
-            out.append(d)
-    return out
+    """Keep the first place of each document. Two chunks of one document are one hit."""
+    return list(dict.fromkeys(ranked))
 
 
 def recall_at_k(ranked: Sequence[str], gold: Iterable[str], k: int) -> float:
@@ -108,12 +102,10 @@ def evaluate_runs(
     *,
     k: int = 10,
 ) -> RetrievalMetrics:
-    """Evaluate ranked retrieval results against a gold map.
+    """Mean of each metric over all queries that have a relevant document.
 
-    runs: qid -> ranked list of doc_ids (chunk-level duplicates are deduped
-        inside each per-query metric so chunk granularity doesn't inflate
-        Recall etc.).
-    gold: qid -> iterable of relevant doc_ids
+    ``runs`` maps a query id to the found document ids, best first. ``gold`` maps it to the
+    relevant ones. A query that is missing in ``runs`` scores zero.
     """
     if k <= 0:
         raise ValueError("k must be positive")
@@ -150,3 +142,26 @@ def evaluate_runs(
         n_scored=len(qids),
         confidence_intervals={"recall_at_k": bootstrap_mean(recalls), "mrr": bootstrap_mean(rrs)},
     )
+
+
+@dataclass
+class SearchRun:
+    runs: dict[str, list[str]] = field(default_factory=dict)
+    errors: list[dict[str, str]] = field(default_factory=list)
+    tracer: Tracer = field(default_factory=Tracer)
+
+
+def run_queries(
+    rows: Iterable[Mapping], retrieve: Callable[..., list[RetrievalHit]], *, limit: int
+) -> SearchRun:
+    """Search for every query. A query that raises an error has no run and is listed in errors."""
+    out = SearchRun()
+    for row in rows:
+        try:
+            with out.tracer.stage("retrieve"):
+                hits = retrieve(row["query"], limit=limit)
+        except Exception as exc:
+            out.errors.append({"qid": row["qid"], "error_type": type(exc).__name__})
+        else:
+            out.runs[row["qid"]] = [h.doc_id for h in hits]
+    return out

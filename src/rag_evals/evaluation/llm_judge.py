@@ -1,13 +1,13 @@
-"""Evidence-grounded pointwise SGR rubrics and mirrored pairwise comparisons.
+"""A judge that rates one answer from 1 to 5, and a judge that compares two answers.
 
-These are not the probability-weighted G-Eval algorithm. ``g_eval`` remains a
-compatibility alias for the demo's old pointwise API.
+The comparison runs twice, with the answers swapped, because a judge can prefer the first place.
+``g_eval`` is the old name of ``pointwise``. It is not the G-Eval algorithm, which weights each
+rating with its probability.
 """
 
 from __future__ import annotations
 
 import json
-import random
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -166,7 +166,6 @@ def averaged_pairwise(
     *,
     criterion: str = "faithfulness",
     llm: LLM | None = None,
-    rng: random.Random | None = None,
     context_a: str = "",
     context_b: str = "",
 ) -> PairwiseResult:

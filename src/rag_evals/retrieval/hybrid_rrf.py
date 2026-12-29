@@ -1,10 +1,9 @@
-"""Hybrid retrieval via Reciprocal Rank Fusion (Cormack et al., SIGIR 2009).
+"""Merge dense and BM25 search with reciprocal rank fusion (Cormack et al., SIGIR 2009).
 
-RRF is rank-only and score-agnostic. It avoids the score-normalisation
-disasters of linear fusion (z-score, min-max) when one lane has higher
-score variance than the other.
+    score(d) = sum over the lists of 1 / (k + place of d in the list)
 
-    score(d) = sum over rankings of 1 / (k + rank_in_ranking(d))
+Only the places count, because the scores of the two searches have different scales. With k = 60
+and 50 results per list, a document in both lists always comes before a document in only one.
 """
 
 from __future__ import annotations
@@ -14,13 +13,13 @@ from collections.abc import Sequence
 
 from rag_evals.types import RetrievalHit
 
-DEFAULT_K = 60  # Cormack et al.'s canonical default
+DEFAULT_K = 60  # the value from the paper
 
 
 def reciprocal_rank_fusion(
     rankings: Sequence[Sequence[str]], *, k: int = DEFAULT_K
 ) -> list[tuple[str, float]]:
-    """Fuse N rank lists by RRF. Returns (doc_id, score) sorted desc."""
+    """Merge lists of document ids. Returns (doc_id, score) pairs, best first."""
     if k < 0:
         raise ValueError("RRF k must be nonnegative")
     scores: dict[str, float] = defaultdict(float)
@@ -36,8 +35,7 @@ def fuse_hits(
     k: int = DEFAULT_K,
     limit: int | None = None,
 ) -> list[RetrievalHit]:
-    """Same as ``reciprocal_rank_fusion`` but operates on RetrievalHit
-    sequences and returns RetrievalHit (with the fused RRF score)."""
+    """Merge search results by document. A document keeps its best chunk of the first list that has it."""
     if k < 0 or (limit is not None and limit < 0):
         raise ValueError("k and limit must be nonnegative")
     rrf_scores: dict[str, float] = defaultdict(float)
@@ -64,7 +62,7 @@ def fuse_hits(
 
 
 class HybridRetriever:
-    """Combine a dense and a sparse retriever via RRF."""
+    """Run both searches with ``per_lane`` results each and merge them."""
 
     def __init__(self, dense, sparse, *, k: int = DEFAULT_K) -> None:
         self.dense = dense

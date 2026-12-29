@@ -1,4 +1,4 @@
-"""Bounded query expansion; authorization predicates are immutable across rounds."""
+"""Search with several wordings of a question and merge the results, within fixed limits."""
 
 from __future__ import annotations
 
@@ -30,11 +30,11 @@ def retrieve_iteratively(
     count_tokens: Callable[[str], int] = lambda text: len(text.encode("utf-8")),
     limit: int = 10,
 ) -> IterativeResult:
-    """Run supplied reformulations within call/time/input budgets and fuse results.
+    """Search for each wording in ``queries`` until a limit is reached, then merge the lists.
 
-    No LLM query planner is implied. UTF-8 bytes conservatively bound query tokens
-    by default; supply the target tokenizer for exact query counts. Check time between calls; the backend must
-    enforce its own request timeout to bound a single blocking retrieval call.
+    You write the wordings; no model does. The filter in ``predicates`` is the same in each round.
+    The time is checked between two searches, so ``retrieve`` needs its own timeout. By default
+    the bytes of a query count as its tokens, which is never too low.
     """
     if min(max_calls, max_seconds, max_query_chars, max_tokens, limit) <= 0:
         raise ValueError("Budgets and limit must be positive")
