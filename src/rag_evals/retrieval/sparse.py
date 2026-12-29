@@ -1,4 +1,4 @@
-"""Sparse / BM25 retriever via Qdrant sparse vectors (FastEmbed Qdrant/bm25)."""
+"""BM25 search with the sparse vectors of FastEmbed and Qdrant."""
 
 from __future__ import annotations
 

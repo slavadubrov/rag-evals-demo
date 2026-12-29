@@ -1,22 +1,20 @@
-"""rag-evals CLI."""
+"""The command ``rag-evals``: ``seed`` builds the index, ``eval`` runs the suites."""
 
 from __future__ import annotations
 
 import typer
 
-from rag_evals.evaluation.runner import app as runner_app
+from rag_evals.evaluation import runner
 from rag_evals.scripts import seed_index
 
-app = typer.Typer(help="RAG evaluation harness", add_completion=False)
+app = typer.Typer(help="Evaluate a RAG system: search, filters and answers.", add_completion=False)
+app.command("eval")(runner.main)
 
 
 @app.command()
 def seed() -> None:
-    """Ingest scifact into Qdrant."""
+    """Download SciFact and build the search index."""
     seed_index.main()
-
-
-app.add_typer(runner_app, name="eval", help="Run eval suites")
 
 
 if __name__ == "__main__":

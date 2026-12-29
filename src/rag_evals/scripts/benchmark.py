@@ -1,36 +1,23 @@
-"""End-to-end benchmark: chunking sweep x embedding sweep x LLM sweep.
+"""Compare chunk settings and embedding models, and with --live two language models.
 
-Outputs:
-- ``report/benchmark.json`` — every numeric result.
-- ``report/benchmark.md`` — human-readable summary tables.
-
-The chunking + embedding sweeps re-index a small slice of scifact into a
-fresh Qdrant collection per config, then run the retrieval suite. The LLM
-sweep keeps the index fixed (default) and varies the generator across the
-configured OpenAI models, recording latency, faithfulness (heuristic +
-LLM-judge), and a pairwise-judge head-to-head.
-
-The benchmark is intentionally bounded so it finishes in a few minutes:
-``--n-docs`` (default 800) caps the corpus slice for index sweeps, and
-``--n-queries`` (default 30) caps the eval set. Override via CLI for a
-heavier run.
+Each search variant indexes the same first --n-docs documents and answers the same questions.
+The results go to report/benchmark.md and report/benchmark.json.
 """
 
 from __future__ import annotations
 
 import itertools
-import json
 import statistics
+import tempfile
 import time
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
 import typer
-from rich import print as rprint
-from rich.console import Console
 
 from rag_evals.config import settings
 from rag_evals.data import scifact
@@ -38,7 +25,8 @@ from rag_evals.evaluation.generation import FIXTURES, calibrate, load_cases, run
 from rag_evals.evaluation.latency import quantiles
 from rag_evals.evaluation.llm_judge import averaged_pairwise
 from rag_evals.evaluation.provenance import provenance, write_report
-from rag_evals.evaluation.retrieval import evaluate_runs
+from rag_evals.evaluation.report import table
+from rag_evals.evaluation.retrieval import evaluate_runs, run_queries
 from rag_evals.generation.llm import LLM
 from rag_evals.generation.models import Model
 from rag_evals.index.qdrant_store import QdrantStore
@@ -49,48 +37,21 @@ from rag_evals.retrieval.sparse import SparseRetriever
 from rag_evals.types import Document
 
 app = typer.Typer(add_completion=False)
-console = Console()
 
-# ---------------------------------------------------------------------------
-# Configurations to sweep
-# ---------------------------------------------------------------------------
-
-CHUNKING_CONFIGS: list[dict[str, Any]] = [
-    {
-        "name": "recursive_256_32",
-        "strategy": "recursive",
-        "target_tokens": 256,
-        "overlap_tokens": 32,
-    },
-    {
-        "name": "recursive_128_16",
-        "strategy": "recursive",
-        "target_tokens": 128,
-        "overlap_tokens": 16,
-    },
-    {
-        "name": "recursive_512_64",
-        "strategy": "recursive",
-        "target_tokens": 512,
-        "overlap_tokens": 64,
-    },
-    {"name": "structural_256", "strategy": "structural", "target_tokens": 256, "overlap_tokens": 0},
-]
-
-EMBEDDING_CONFIGS: list[dict[str, Any]] = [
-    {"name": "bge-small-en-v1.5", "model": "BAAI/bge-small-en-v1.5"},
-    {"name": "all-MiniLM-L6-v2", "model": "sentence-transformers/all-MiniLM-L6-v2"},
-    {"name": "bge-base-en-v1.5", "model": "BAAI/bge-base-en-v1.5"},
-]
-
-LLM_MODELS: list[Model] = [Model.GPT_5_6_LUNA, Model.GPT_5_6_TERRA]
-
-REPORT_DIR = Path("report")
-
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
+CHUNKING: dict[str, dict[str, Any]] = {
+    "recursive_256_32": {"chunk_strategy": "recursive", "target_tokens": 256, "overlap_tokens": 32},
+    "recursive_128_16": {"chunk_strategy": "recursive", "target_tokens": 128, "overlap_tokens": 16},
+    "recursive_512_64": {"chunk_strategy": "recursive", "target_tokens": 512, "overlap_tokens": 64},
+    "structural_256": {"chunk_strategy": "structural", "target_tokens": 256, "overlap_tokens": 0},
+}
+DEFAULT_CHUNKING = CHUNKING["recursive_256_32"]
+DEFAULT_EMBEDDING = "BAAI/bge-small-en-v1.5"
+EMBEDDINGS = {
+    "bge-small-en-v1.5": DEFAULT_EMBEDDING,
+    "all-MiniLM-L6-v2": "sentence-transformers/all-MiniLM-L6-v2",
+    "bge-base-en-v1.5": "BAAI/bge-base-en-v1.5",
+}
+LLM_MODELS = [Model.GPT_5_6_LUNA, Model.GPT_5_6_TERRA]
 
 
 @dataclass
@@ -103,30 +64,22 @@ class IndexBenchResult:
     recall_at_10: float
     mrr: float
     ndcg_at_10: float
-    map: float
-    coverage: float
     n_queries: int
-    metrics: dict[str, Any] = field(default_factory=dict)
+    errors: list[dict[str, str]]
+    metrics: dict[str, Any]
 
 
 @dataclass
 class LLMBenchResult:
     model: str
-    backend_mode: str
-    n_queries: int
     avg_latency_ms: float | None
     p95_latency_ms: float | None
-    faithfulness_heuristic: float | None
-    faithfulness_llm: float | None
+    faithfulness: float | None
+    correctness: float | None
+    n_attempted: int
     n_failures: int
-    sample_answer: str = ""
-    # True when any LLM involved in producing this row's numbers (the
-    # generator itself or the same-provider judge used for faithfulness)
-    # ran in mock mode. Mock-derived numbers are not real evaluations.
-    is_mock: bool = False
-    n_attempted: int = 0
-    n_invalid: int = 0
-    details: dict[str, Any] = field(default_factory=dict)
+    n_invalid: int
+    details: dict[str, Any]
 
 
 @dataclass
@@ -134,346 +87,227 @@ class PairwiseRow:
     judge: str
     a: str
     b: str
-    a_wins: int
-    b_wins: int
-    ties: int
-    is_mock: bool = False
-    n_attempted: int = 0
+    a_wins: int = 0
+    b_wins: int = 0
+    ties: int = 0
     n_invalid: int = 0
     n_unpaired: int = 0
     rows: list[dict[str, Any]] = field(default_factory=list)
 
-    def winrate_a(self) -> float:
-        total = self.a_wins + self.b_wins + self.ties
-        return self.a_wins / total if total else 0.0
-
 
 @dataclass
 class BenchmarkReport:
+    settings: dict[str, Any]
     chunking_sweep: list[IndexBenchResult] = field(default_factory=list)
     embedding_sweep: list[IndexBenchResult] = field(default_factory=list)
     llm_sweep: list[LLMBenchResult] = field(default_factory=list)
     pairwise: list[PairwiseRow] = field(default_factory=list)
-    settings: dict[str, Any] = field(default_factory=dict)
-
-    @property
-    def has_mock_data(self) -> bool:
-        return any(r.is_mock for r in self.llm_sweep) or any(r.is_mock for r in self.pairwise)
 
 
-def _take_docs(n: int) -> list[Document]:
-    out: list[Document] = []
-    for d in scifact.documents():
-        out.append(d)
-        if len(out) >= n:
-            break
-    return out
+def _select_queries(docs: list[Document], n: int) -> list[dict[str, Any]]:
+    """The first ``n`` test queries with a relevant document among ``docs``."""
+    ids = {d.doc_id for d in docs}
+    rows = [
+        {"qid": q.qid, "query": q.text, "gold_doc_ids": sorted(q.gold_doc_ids & ids)}
+        for q in scifact.test_queries()
+        if q.gold_doc_ids & ids
+    ]
+    return rows[:n]
 
 
-def _doc_universe(docs: Iterable[Document]) -> set[str]:
-    return {d.doc_id for d in docs}
+@contextmanager
+def _temporary_store(embedding_model: str) -> Iterator[QdrantStore]:
+    """An empty collection for one variant. It is deleted at the end."""
+    name = f"bench_{uuid.uuid4().hex[:8]}"
+    with tempfile.TemporaryDirectory() as folder:
+        path = None if settings.qdrant_url else folder
+        with QdrantStore(collection=name, dense_dim=dense_dim(embedding_model), path=path) as store:
+            store.ensure_collection()
+            try:
+                yield store
+            finally:
+                store.client.delete_collection(name)
 
 
-def _select_queries(docs: Iterable[Document], n: int) -> list[dict[str, Any]]:
-    """Pick golden retrieval rows whose gold doc_ids fall inside our slice."""
-    universe = _doc_universe(docs)
-    rows: list[dict[str, Any]] = []
-    path = settings.golden_dir / "retrieval.jsonl"
-    with path.open() as f:
-        for line in f:
-            row = json.loads(line)
-            if any(g in universe for g in row["gold_doc_ids"]):
-                row["gold_doc_ids"] = [g for g in row["gold_doc_ids"] if g in universe]
-                if row["gold_doc_ids"]:
-                    rows.append(row)
-            if len(rows) >= n:
-                break
-    return rows
-
-
-def _eval_retrieval(rows: list[dict[str, Any]], retriever, *, k: int = 10) -> dict[str, Any]:
-    runs: dict[str, list[str]] = {}
-    gold: dict[str, list[str]] = {}
-    for r in rows:
-        try:
-            hits = retriever(r["query"], limit=k * 3)
-            runs[r["qid"]] = [h.doc_id for h in hits]
-        except Exception:
-            runs[r["qid"]] = []  # Keep the query in the metric denominator.
-        gold[r["qid"]] = r["gold_doc_ids"]
-    m = evaluate_runs(runs, gold, k=k)
-    return asdict(m)
-
-
-def _ingest_into(
+def score_variant(
+    name: str,
     docs: list[Document],
+    rows: list[dict[str, Any]],
     *,
-    collection: str,
-    chunk_strategy: str,
-    target_tokens: int,
-    overlap_tokens: int,
-    embedding_model: str,
-) -> tuple[QdrantStore, int, float]:
-    dim = dense_dim(embedding_model)
-    # Embedded Qdrant locks one storage folder per process, so each
-    # benchmark variant gets its own subdirectory.
-    collection = f"{collection}_{uuid.uuid4().hex[:8]}"
-    bench_path = settings.qdrant_path.parent / "qdrant_bench" / collection
-    bench_path.mkdir(parents=True, exist_ok=True)
-    store = QdrantStore(
-        collection=collection,
-        dense_dim=dim,
-        path=str(bench_path) if not settings.qdrant_url else None,
+    chunking: dict[str, Any] = DEFAULT_CHUNKING,
+    embedding_model: str = DEFAULT_EMBEDDING,
+) -> IndexBenchResult:
+    """Index ``docs`` with these settings and search for every query with hybrid search."""
+    print(f"{name}: indexing {len(docs)} documents")
+    with _temporary_store(embedding_model) as store:
+        started = time.perf_counter()
+        n_chunks = ingest(docs, store=store, embedding_model=embedding_model, **chunking)
+        index_secs = time.perf_counter() - started
+        dense = DenseRetriever(store=store, model_name=embedding_model)
+        retrieve = HybridRetriever(dense, SparseRetriever(store=store))
+        search = run_queries(rows, retrieve, limit=30)
+    metrics = evaluate_runs(search.runs, {r["qid"]: r["gold_doc_ids"] for r in rows}, k=10)
+    return IndexBenchResult(
+        config=name,
+        chunking=chunking,
+        embedding=embedding_model,
+        n_chunks=n_chunks,
+        index_secs=round(index_secs, 1),
+        recall_at_10=metrics.recall_at_k,
+        mrr=metrics.mrr,
+        ndcg_at_10=metrics.ndcg_at_k,
+        n_queries=metrics.n_queries,
+        errors=search.errors,
+        metrics=asdict(metrics),
     )
-    try:
-        store.ensure_collection()
-        t0 = time.perf_counter()
-        n_chunks = ingest(
-            docs,
-            store=store,
-            chunk_strategy=chunk_strategy,
-            target_tokens=target_tokens,
-            overlap_tokens=overlap_tokens,
-            embedding_model=embedding_model,
-        )
-        return store, n_chunks, time.perf_counter() - t0
-    except Exception:
-        store.close()
-        raise
 
 
-# ---------------------------------------------------------------------------
-# Sweeps
-# ---------------------------------------------------------------------------
-
-
-def chunking_sweep(
-    docs: list[Document],
-    rows: list[dict[str, Any]],
-    *,
-    embedding_model: str = "BAAI/bge-small-en-v1.5",
-) -> list[IndexBenchResult]:
-    """Hold embedding fixed, vary chunking strategy + window size."""
-    out: list[IndexBenchResult] = []
-    for cfg in CHUNKING_CONFIGS:
-        rprint(f"[cyan]chunking[/cyan]  {cfg['name']}  -> indexing {len(docs)} docs")
-        store, n_chunks, secs = _ingest_into(
-            docs,
-            collection=f"bench_chunk_{cfg['name']}",
-            chunk_strategy=cfg["strategy"],
-            target_tokens=cfg["target_tokens"],
-            overlap_tokens=cfg["overlap_tokens"],
-            embedding_model=embedding_model,
-        )
-        with store:
-            retriever = HybridRetriever(
-                DenseRetriever(store=store, model_name=embedding_model),
-                SparseRetriever(store=store),
-            )
-            m = _eval_retrieval(rows, retriever)
-        out.append(
-            IndexBenchResult(
-                config=cfg["name"],
-                chunking=cfg,
-                embedding=embedding_model,
-                n_chunks=n_chunks,
-                index_secs=round(secs, 2),
-                recall_at_10=round(m["recall_at_k"], 4),
-                mrr=round(m["mrr"], 4),
-                ndcg_at_10=round(m["ndcg_at_k"], 4),
-                map=round(m["map"], 4),
-                coverage=round(m["coverage"], 4),
-                n_queries=m["n_queries"],
-                metrics=m,
-            )
-        )
-    return out
-
-
-def embedding_sweep(
-    docs: list[Document],
-    rows: list[dict[str, Any]],
-    *,
-    chunk_cfg: dict[str, Any] | None = None,
-) -> list[IndexBenchResult]:
-    """Hold chunking fixed, vary embedding model (different dimensions)."""
-    cfg = chunk_cfg or CHUNKING_CONFIGS[0]
-    out: list[IndexBenchResult] = []
-    for emb in EMBEDDING_CONFIGS:
-        rprint(f"[cyan]embedding[/cyan] {emb['name']}  -> indexing {len(docs)} docs")
-        store, n_chunks, secs = _ingest_into(
-            docs,
-            collection=f"bench_emb_{emb['name'].replace('/', '_').replace('.', '_')}",
-            chunk_strategy=cfg["strategy"],
-            target_tokens=cfg["target_tokens"],
-            overlap_tokens=cfg["overlap_tokens"],
-            embedding_model=emb["model"],
-        )
-        with store:
-            retriever = HybridRetriever(
-                DenseRetriever(store=store, model_name=emb["model"]),
-                SparseRetriever(store=store),
-            )
-            m = _eval_retrieval(rows, retriever)
-        out.append(
-            IndexBenchResult(
-                config=emb["name"],
-                chunking=cfg,
-                embedding=emb["model"],
-                n_chunks=n_chunks,
-                index_secs=round(secs, 2),
-                recall_at_10=round(m["recall_at_k"], 4),
-                mrr=round(m["mrr"], 4),
-                ndcg_at_10=round(m["ndcg_at_k"], 4),
-                map=round(m["map"], 4),
-                coverage=round(m["coverage"], 4),
-                n_queries=m["n_queries"],
-                metrics=m,
-            )
-        )
-    return out
-
-
-def llm_sweep(rows: list[dict[str, Any]], *, store: QdrantStore | None = None):
-    """Fixed-context heldout comparison; every model sees the same labeled cases."""
-    results, comparisons = [], []
-    cases = load_cases(FIXTURES / "generation.jsonl", "heldout")[: len(rows)]
+def llm_sweep(n_cases: int) -> tuple[list[LLMBenchResult], list[PairwiseRow]]:
+    """Let both models answer the same questions, then let a judge compare the answers."""
+    cases = load_cases(FIXTURES / "generation.jsonl", "heldout")[:n_cases]
     outputs = {}
+    results = []
     for model in LLM_MODELS:
-        generator = LLM(model, mode="live")
         judge = LLM(settings.rag_evals_judge_model, mode="live")
-        result = run_generation(generator=generator, judge=judge, limit=len(cases))
-        outputs[str(model)] = result
+        result = run_generation(generator=LLM(model, mode="live"), judge=judge, limit=len(cases))
+        outputs[model] = {r["qid"]: r["answer"] for r in result["rows"] if r["status"] == "ok"}
         durations = [r["latency_ms"] for r in result["rows"] if r.get("latency_ms") is not None]
+        metrics = result["metrics"]
         results.append(
             LLMBenchResult(
                 model=str(model),
-                backend_mode="live",
-                n_queries=result["n_scored"],
                 avg_latency_ms=statistics.fmean(durations) if durations else None,
                 p95_latency_ms=quantiles(durations).p95 if durations else None,
-                faithfulness_heuristic=None,
-                faithfulness_llm=result["metrics"]["faithfulness"]["mean"],
-                n_failures=result["n_failures"],
+                faithfulness=metrics["faithfulness"]["mean"],
+                correctness=metrics["correctness"]["mean"],
                 n_attempted=result["n_attempted"],
-                n_invalid=sum(m.get("n_invalid", 0) for m in result["metrics"].values()),
+                n_failures=result["n_failures"],
+                n_invalid=sum(m.get("n_invalid", 0) for m in metrics.values()),
                 details=result,
             )
         )
-    for ma, mb in itertools.combinations(LLM_MODELS, 2):
-        judge = LLM(settings.rag_evals_third_judge, mode="live")
-        comparison = PairwiseRow(str(judge.model), str(ma), str(mb), 0, 0, 0)
-        aa = {r["qid"]: r for r in outputs[str(ma)]["rows"] if r["status"] == "ok"}
-        bb = {r["qid"]: r for r in outputs[str(mb)]["rows"] if r["status"] == "ok"}
-        comparison.n_unpaired = len(cases) - len(aa.keys() & bb.keys())
-        for case in cases:
-            qid = case["qid"]
-            if qid not in aa or qid not in bb:
-                continue
-            context = "\n\n".join(f"[{h['doc_id']}] {h['text']}" for h in case["context"])
-            verdict = averaged_pairwise(
-                case["query"],
-                aa[qid]["answer"],
-                bb[qid]["answer"],
-                llm=judge,
-                context_a=context,
-                context_b=context,
-            )
-            comparison.n_attempted += 1
-            comparison.n_invalid += verdict.status != "ok"
-            comparison.a_wins += verdict.winner == "A"
-            comparison.b_wins += verdict.winner == "B"
-            comparison.ties += verdict.winner == "TIE"
-            comparison.rows.append({"qid": qid, **asdict(verdict)})
-        comparisons.append(comparison)
+    comparisons = [
+        _compare_answers(cases, a, b, outputs[a], outputs[b])
+        for a, b in itertools.combinations(LLM_MODELS, 2)
+    ]
     return results, comparisons
 
 
-def serialise(result: BenchmarkReport) -> dict[str, Any]:
-    return {
-        **asdict(result),
-        "has_mock_data": result.has_mock_data,
-        "pairwise": [{**asdict(r), "winrate_a": r.winrate_a()} for r in result.pairwise],
-    }
+def _compare_answers(
+    cases: list[dict[str, Any]],
+    a: str,
+    b: str,
+    answers_a: dict[str, str],
+    answers_b: dict[str, str],
+) -> PairwiseRow:
+    judge = LLM(settings.rag_evals_third_judge, mode="live")
+    out = PairwiseRow(judge.model, str(a), str(b))
+    for case in cases:
+        qid = case["qid"]
+        if qid not in answers_a or qid not in answers_b:
+            out.n_unpaired += 1
+            continue
+        context = "\n\n".join(f"[{h['doc_id']}] {h['text']}" for h in case["context"])
+        verdict = averaged_pairwise(
+            case["query"],
+            answers_a[qid],
+            answers_b[qid],
+            llm=judge,
+            context_a=context,
+            context_b=context,
+        )
+        out.a_wins += verdict.winner == "A"
+        out.b_wins += verdict.winner == "B"
+        out.ties += verdict.winner == "TIE"
+        out.n_invalid += verdict.status != "ok"
+        out.rows.append({"qid": qid, **asdict(verdict)})
+    return out
 
 
 def render_markdown(result: BenchmarkReport) -> str:
-    lines = [
-        "# RAG benchmark",
-        "",
-        "Fresh run; skipped arms are absent. No results are merged from older runs.",
-        "LLM means are conditional on valid results. Pairwise comparisons use paired successful cases.",
-        "All judges use OpenAI; this is not a cross-provider or self-preference study.",
-        "",
-    ]
-    for title, rows in (("Chunking", result.chunking_sweep), ("Embedding", result.embedding_sweep)):
+    lines = ["# RAG benchmark", ""]
+    header = ["variant", "chunks", "seconds", "Recall@10", "nDCG@10", "MRR", "failed queries"]
+    for title, rows in (
+        ("Chunk settings", result.chunking_sweep),
+        ("Embedding models", result.embedding_sweep),
+    ):
+        if rows:
+            lines += [f"## {title}", "", f"{rows[0].n_queries} queries.", ""]
+            lines += table(
+                header,
+                [
+                    [
+                        r.config,
+                        r.n_chunks,
+                        round(r.index_secs),
+                        r.recall_at_10,
+                        r.ndcg_at_10,
+                        r.mrr,
+                        len(r.errors),
+                    ]
+                    for r in rows
+                ],
+            )
+    if result.llm_sweep:
+        lines += ["## Language models", ""]
+        lines += table(
+            ["model", "questions", "failed", "invalid verdicts", "faithfulness", "correctness 1-5"],
+            [
+                [r.model, r.n_attempted, r.n_failures, r.n_invalid, r.faithfulness, r.correctness]
+                for r in result.llm_sweep
+            ],
+        )
+    for r in result.pairwise:
         lines += [
-            f"## {title}",
+            f"{r.judge} compared the answers in both orders: {r.a} won {r.a_wins}, {r.b} won "
+            f"{r.b_wins}, {r.ties} ties, {r.n_invalid} invalid, {r.n_unpaired} without a pair.",
             "",
-            "| config | n | Recall@10 | nDCG@10 | MRR |",
-            "| --- | --- | --- | --- | --- |",
         ]
-        lines += [
-            f"| {r.config} | {r.n_queries} | {r.recall_at_10:.3f} | {r.ndcg_at_10:.3f} | {r.mrr:.3f} |"
-            for r in rows
-        ]
-    lines += [
-        "",
-        "## Generation",
-        "",
-        "| model | attempts | failures | invalid judgments | faithfulness |",
-        "| --- | --- | --- | --- | --- |",
-    ]
-    lines += [
-        f"| {r.model} | {r.n_attempted} | {r.n_failures} | {r.n_invalid} | {r.faithfulness_llm} |"
-        for r in result.llm_sweep
-    ]
-    lines += [
-        "",
-        "## Mirrored pairwise",
-        "",
-        "| A | B | A wins | B wins | ties | invalid | unpaired |",
-        "| --- | --- | --- | --- | --- | --- | --- |",
-    ]
-    lines += [
-        f"| {r.a} | {r.b} | {r.a_wins} | {r.b_wins} | {r.ties} | {r.n_invalid} | {r.n_unpaired} |"
-        for r in result.pairwise
-    ]
     return "\n".join(lines)
 
 
 @app.command()
 def main(
-    n_docs: int = typer.Option(800, min=1),
-    n_queries: int = typer.Option(30, min=1),
-    n_llm_queries: int = typer.Option(5, min=1),
+    n_docs: int = typer.Option(800, min=1, help="Index the first N documents of SciFact."),
+    n_queries: int = typer.Option(30, min=1, help="Use at most N queries."),
+    n_llm_queries: int = typer.Option(5, min=1, help="With --live: use at most N questions."),
     skip_chunking: bool = False,
     skip_embedding: bool = False,
     skip_llm: bool = False,
-    live: bool = False,
-    out: Path = typer.Option(REPORT_DIR),  # noqa: B008
+    live: bool = typer.Option(False, help="Compare two OpenAI models too. This costs money."),
+    out: Path = typer.Option(Path("report"), help="Folder for the report."),  # noqa: B008
 ) -> None:
-    result = BenchmarkReport(
-        settings={"n_docs": n_docs, "n_queries": n_queries, "n_llm_queries": n_llm_queries}
-    )
+    """Compare chunk settings, embedding models and, with --live, language models."""
+    result = BenchmarkReport({"n_docs": n_docs, "n_queries": n_queries})
     inputs = {}
     if not (skip_chunking and skip_embedding):
-        docs = _take_docs(n_docs)
+        docs = list(itertools.islice(scifact.documents(), n_docs))
         rows = _select_queries(docs, n_queries)
         inputs = {"corpus": [asdict(d) for d in docs], "queries": rows}
         if not skip_chunking:
-            result.chunking_sweep = chunking_sweep(docs, rows)
+            result.chunking_sweep = [
+                score_variant(name, docs, rows, chunking=chunking)
+                for name, chunking in CHUNKING.items()
+            ]
         if not skip_embedding:
-            result.embedding_sweep = embedding_sweep(docs, rows)
-    if not skip_llm and live:
+            result.embedding_sweep = [
+                score_variant(name, docs, rows, embedding_model=model)
+                for name, model in EMBEDDINGS.items()
+            ]
+    if live and not skip_llm:
         result.settings["calibration"] = calibrate(LLM(settings.rag_evals_judge_model, mode="live"))
-        result.llm_sweep, result.pairwise = llm_sweep([{} for _ in range(n_llm_queries)])
+        result.llm_sweep, result.pairwise = llm_sweep(n_llm_queries)
     result.settings["provenance"] = provenance(inputs)
-    write_report(out / "benchmark.md", serialise(result), render_markdown(result))
-    typer.echo(f"wrote {out / 'benchmark.md'}")
-    if any(r.n_failures or r.n_invalid for r in result.llm_sweep) or any(
-        r.n_invalid or r.n_unpaired for r in result.pairwise
-    ):
+    markdown = render_markdown(result)
+    write_report(out / "benchmark.md", asdict(result), markdown)
+    typer.echo(markdown)
+    typer.echo(f"Saved: {out / 'benchmark.md'} and {out / 'benchmark.json'}")
+    failed = (
+        any(r.errors for r in result.chunking_sweep + result.embedding_sweep)
+        or any(r.n_failures or r.n_invalid for r in result.llm_sweep)
+        or any(r.n_invalid or r.n_unpaired for r in result.pairwise)
+    )
+    if failed:
         raise typer.Exit(1)
 
 

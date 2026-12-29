@@ -1,8 +1,7 @@
-"""Deterministic synthetic metadata layered on top of scifact.
+"""Invented metadata for the SciFact documents, which have none.
 
-The same doc_id always produces the same (tenant, locale, domain) triple.
-Used by the filter false-exclusion demo: predicates that look reasonable
-can silently zero out recall, and the harness must catch it.
+The values come from a hash of the document id, so a document always gets the same tenant,
+locale and domain. They have nothing to do with its text.
 """
 
 from __future__ import annotations

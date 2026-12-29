@@ -1,4 +1,4 @@
-"""Seeded query-level percentile bootstrap; descriptive, not a release guarantee."""
+"""How much does a mean depend on the questions that happen to be in the test set?"""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from statistics import fmean
 def bootstrap_mean(
     values: list[float], *, seed: int = 7, samples: int = 1000
 ) -> tuple[float, float]:
+    """The 95% interval of the mean over random samples of the same questions."""
     if not values:
         raise ValueError("Cannot bootstrap an empty population")
     if samples < 2:

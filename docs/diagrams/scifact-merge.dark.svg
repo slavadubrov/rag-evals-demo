@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="612" viewBox="0 0 840 612" role="img" preserveAspectRatio="xMidYMid meet" data-visual-system="byte-diagram-v2" data-theme="dark" aria-labelledby="rag-evals-scifact-merge-title rag-evals-scifact-merge-desc" shape-rendering="geometricPrecision" text-rendering="geometricPrecision">
+<title id="rag-evals-scifact-merge-title">Merging BM25 into dense search helps 12 of 300 queries and hurts 10</title><desc id="rag-evals-scifact-merge-desc">300 SciFact queries, in four groups by which search has a relevant document in its first ten results. Both searches: 229, and the merged list keeps all. Only dense search: 26, of which the merged list keeps 16 and loses 10. Only BM25: 13, of which it keeps 10. Neither: 32, of which it gains 2. The merged list finds a relevant document for 257 queries and misses 43. In the ten lost queries the document is not among the 50 results of BM25. A first place in one list scores 1/61, which is 0.0164. Place 50 in both lists scores 2/110, which is 0.0182.</desc>
+<style data-visual-system="byte-diagram-v2">* { animation: none !important; }</style>
+<defs><marker id="rag-evals-scifact-merge-arrow-flow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0 0 10 5 0 10Z" fill="#EDF5F0"/></marker><marker id="rag-evals-scifact-merge-arrow-fail" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0 0 10 5 0 10Z" fill="#FF6FB6"/></marker></defs>
+<rect width="840" height="612" rx="14" fill="#0C1210"/>
+<text x="32" y="48" font-family="Space Grotesk, IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="20" font-weight="700" fill="#EDF5F0">Merging BM25 into dense search helps 12 of 300 queries and hurts 10</text>
+<text x="32" y="78" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="14" font-weight="400" fill="#EDF5F0">SciFact. Found = a relevant document is among the first ten results. The height is the number of queries.</text>
+<path d="M206 104C313 104 313 104 420 104V333C313 333 313 333 206 333Z" fill="#2B3B33" stroke="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill-opacity="0.75"/>
+<path d="M206 359C313 359 313 333 420 333V349C313 349 313 375 206 375Z" fill="#2B3B33" stroke="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill-opacity="0.75"/>
+<path d="M206 375C313 375 313 439 420 439V449C313 449 313 385 206 385Z" fill="#FF6FB6" stroke="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M206 411C313 411 313 349 420 349V359C313 359 313 421 206 421Z" fill="#71D6A8" stroke="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M206 421C313 421 313 449 420 449V452C313 452 313 424 206 424Z" fill="#2B3B33" stroke="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill-opacity="0.75"/>
+<path d="M206 450C313 450 313 359 420 359V361C313 361 313 452 206 452Z" fill="#71D6A8" stroke="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M206 452C313 452 313 452 420 452V482C313 482 313 482 206 482Z" fill="#2B3B33" stroke="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill-opacity="0.75"/>
+<rect x="196" y="104" width="10" height="229" rx="1" fill="#EDF5F0" stroke="none" stroke-width="1.5"/>
+<rect x="196" y="359" width="10" height="26" rx="1" fill="#EDF5F0" stroke="none" stroke-width="1.5"/>
+<rect x="196" y="411" width="10" height="13" rx="1" fill="#EDF5F0" stroke="none" stroke-width="1.5"/>
+<rect x="196" y="450" width="10" height="32" rx="1" fill="#EDF5F0" stroke="none" stroke-width="1.5"/>
+<rect x="420" y="104" width="10" height="257" rx="1" fill="#EDF5F0" stroke="none" stroke-width="1.5"/>
+<rect x="420" y="439" width="10" height="43" rx="1" fill="#EDF5F0" stroke="none" stroke-width="1.5"/>
+<text x="32" y="215.5" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="14" font-weight="600" fill="#EDF5F0">Both searches find it</text>
+<text x="32" y="233.5" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#EDF5F0">229: all stay</text>
+<text x="32" y="369" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="14" font-weight="600" fill="#EDF5F0">Only dense search</text>
+<text x="32" y="387" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#EDF5F0">26: 16 stay, <tspan fill="#FF6FB6" font-weight="600">10 lost</tspan></text>
+<text x="32" y="414.5" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="14" font-weight="600" fill="#EDF5F0">Only BM25</text>
+<text x="32" y="432.5" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#EDF5F0">13: <tspan fill="#71D6A8" font-weight="600">10 gained</tspan>, 3 missed</text>
+<text x="32" y="463" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="14" font-weight="600" fill="#EDF5F0">Neither search</text>
+<text x="32" y="481" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#EDF5F0">32: <tspan fill="#71D6A8" font-weight="600">2 gained</tspan>, 30 missed</text>
+<text x="440" y="222.5" font-family="Space Grotesk, IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="15" font-weight="600" fill="#EDF5F0">Merged list</text><text x="440" y="242.5" font-family="Space Grotesk, IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="15" font-weight="600" fill="#EDF5F0">finds 257</text>
+<text x="440" y="456.5" font-family="Space Grotesk, IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="15" font-weight="600" fill="#EDF5F0">Merged list</text><text x="440" y="476.5" font-family="Space Grotesk, IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="15" font-weight="600" fill="#EDF5F0">misses 43</text>
+<rect x="552" y="104" width="256" height="162" rx="10" fill="#13251C" stroke="#71D6A8" stroke-width="1.5"/>
+<text x="566" y="130" font-family="Space Grotesk, IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="15" font-weight="600" fill="#71D6A8">Helped: 12 queries</text>
+<text x="566" y="153" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="14" font-weight="400" fill="#EDF5F0">“Venules have a thinner or absent</text><text x="566" y="171" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="14" font-weight="400" fill="#EDF5F0">smooth layer compared to</text><text x="566" y="189" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="14" font-weight="400" fill="#EDF5F0">arterioles.”</text>
+<text x="566" y="213" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#A8B8AF">dense</text>
+<text x="626" y="213" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="600" fill="#EDF5F0">not in its 50 results</text>
+<text x="566" y="232" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#A8B8AF">BM25</text>
+<text x="626" y="232" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="600" fill="#EDF5F0">1st</text>
+<text x="566" y="251" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#A8B8AF">merged</text>
+<text x="626" y="251" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="600" fill="#EDF5F0">5th</text>
+<rect x="552" y="320" width="256" height="162" rx="10" fill="#2B1622" stroke="#FF6FB6" stroke-width="1.5"/>
+<text x="566" y="346" font-family="Space Grotesk, IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="15" font-weight="600" fill="#FF6FB6">Hurt: 10 queries</text>
+<text x="566" y="369" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="14" font-weight="400" fill="#EDF5F0">“Hypertension is frequently</text><text x="566" y="387" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="14" font-weight="400" fill="#EDF5F0">observed in type 1 diabetes</text><text x="566" y="405" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="14" font-weight="400" fill="#EDF5F0">patients.”</text>
+<text x="566" y="429" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#A8B8AF">dense</text>
+<text x="626" y="429" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="600" fill="#EDF5F0">1st</text>
+<text x="566" y="448" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#A8B8AF">BM25</text>
+<text x="626" y="448" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="600" fill="#EDF5F0">not in its 50 results</text>
+<text x="566" y="467" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="400" fill="#A8B8AF">merged</text>
+<text x="626" y="467" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="600" fill="#EDF5F0">11th</text>
+<text x="32" y="522" font-family="Space Grotesk, IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="16" font-weight="600" fill="#EDF5F0">Why a first place is lost: each list adds 1 / (60 + place) to the score of a document</text>
+<rect x="32" y="538" width="312" height="38" rx="10" fill="#1B2621" stroke="#2B3B33" stroke-width="1"/>
+<text x="46" y="562" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="14" font-weight="400" fill="#EDF5F0">1st in one list</text>
+<text x="330" y="562" font-family="IBM Plex Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="600" fill="#EDF5F0" text-anchor="end">1/61 = 0.0164</text>
+<text x="391" y="562" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="14" font-weight="400" fill="#EDF5F0" text-anchor="middle">is less than</text>
+<rect x="438" y="538" width="370" height="38" rx="10" fill="#1B2621" stroke="#2B3B33" stroke-width="1"/>
+<text x="452" y="562" font-family="IBM Plex Sans, ui-sans-serif, system-ui, sans-serif" font-size="14" font-weight="400" fill="#EDF5F0">50th in both lists</text>
+<text x="794" y="562" font-family="IBM Plex Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="600" fill="#EDF5F0" text-anchor="end">1/110 + 1/110 = 0.0182</text>
+</svg>

@@ -1,7 +1,7 @@
-"""Fetch and cache BEIR scifact via Hugging Face datasets.
+"""SciFact in the BEIR version: 5,183 abstracts and 300 test queries with relevant documents.
 
-scifact has 5,183 docs and ~300 test queries with relevance judgments. We
-expose three iterators: documents, queries, qrels. Cached to ``data/cache``.
+The first call downloads a fixed revision to ``data/cache``. To use your own corpus, replace
+``documents()`` and ``test_queries()``.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ def _cache_path(name: str) -> Path:
 
 
 def _download() -> None:
-    from datasets import load_dataset  # local import to avoid cold pyproject hit
+    from datasets import load_dataset  # a slow import that only the download needs
 
     corpus = load_dataset(CORPUS_REPO, "corpus", split="corpus", revision=CORPUS_REVISION)
     queries = load_dataset(QUERIES_REPO, "queries", split="queries", revision=CORPUS_REVISION)
@@ -68,7 +68,7 @@ def documents() -> Iterator[Document]:
 
 
 def queries() -> Iterator[Query]:
-    """All queries (train + test). Use qrels() to attach gold doc ids."""
+    """All queries. Only the test queries have relevant documents."""
     _ensure_cached()
     qrels_map = _qrels_map()
     with _cache_path("queries").open() as f:
@@ -96,5 +96,5 @@ def _qrels_map() -> dict[str, set[str]]:
 
 
 def test_queries() -> Iterator[Query]:
-    """Queries that have at least one positive qrel — the eval set."""
+    """The queries with at least one relevant document."""
     return (q for q in queries() if q.gold_doc_ids)

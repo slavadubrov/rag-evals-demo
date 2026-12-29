@@ -1,9 +1,8 @@
-"""Build the three golden sets used by the eval suite.
+"""Write the two query files that the search suites read.
 
-- ``retrieval.jsonl``: {qid, query, gold_doc_ids}
-- ``filter_aware.jsonl``: {qid, query, gold_doc_ids, filter_predicate} where
-  ``filter_predicate`` is a serialized dict, e.g. {"tenant": "acme"}.
-- ``generation.jsonl``: {qid, query, gold_doc_ids, evidence_excerpt}; excerpts are not reference answers.
+- ``retrieval.jsonl``: qid, query and the ids of the relevant ("gold") documents.
+- ``filter_aware.jsonl``: the same rows with an access filter and a search filter. About 30% of
+  the search filters are wrong on purpose, so that the filter suite has something to find.
 """
 
 from __future__ import annotations
@@ -14,101 +13,65 @@ from pathlib import Path
 
 from rag_evals.config import settings
 from rag_evals.data import scifact
-from rag_evals.data.metadata import synthesize
+from rag_evals.data.metadata import DOMAINS, LOCALES, synthesize
+
+WRONG_FILTER_SHARE = 0.3
+SEARCH_FIELDS = {"locale": LOCALES, "domain": DOMAINS}
 
 
-def _write_jsonl(path: Path, rows: list[dict]) -> None:
+def _write_jsonl(path: Path, rows: list[dict]) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w") as f:
-        for row in rows:
-            f.write(json.dumps(row) + "\n")
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    return path
 
 
 def build_retrieval() -> Path:
-    out = settings.golden_dir / "retrieval.jsonl"
     rows = [
         {"qid": q.qid, "query": q.text, "gold_doc_ids": sorted(q.gold_doc_ids)}
         for q in scifact.test_queries()
     ]
-    _write_jsonl(out, rows)
-    return out
+    return _write_jsonl(settings.golden_dir / "retrieval.jsonl", rows)
 
 
 def build_filter_aware(seed: int = 7) -> Path:
-    """For each query, attach the metadata of one of its gold docs as the
-    *correct* filter predicate. With probability ``corruption_rate`` we
-    deliberately swap to a wrong value — that's what notebook 04 detects.
+    """Give each query filters that fit its first gold document, and make some of them wrong.
+
+    The access filter (tenant) is always right. The search filter is the locale or the domain.
     """
     rng = random.Random(seed)
-    out = settings.golden_dir / "filter_aware.jsonl"
-    options = {
-        "locale": ["en-US", "en-GB", "de-DE"],
-        "domain": ["biomed", "clinical", "public-health"],
-    }
     rows: list[dict] = []
     for q in scifact.test_queries():
-        gold = sorted(q.gold_doc_ids)[0]
-        meta = synthesize(gold)
-        # Pick the predicate field (rotates) and apply truth or corruption.
-        field = rng.choice(["locale", "domain"])
-        if rng.random() < 0.3:  # 30% deliberately corrupted predicates
-            wrong = [v for v in options[field] if v != meta[field]]
-            value = rng.choice(wrong)
-            corrupted = True
-        else:
-            value = meta[field]
-            corrupted = False
+        gold = sorted(q.gold_doc_ids)
+        meta = synthesize(gold[0])
+        field = rng.choice(list(SEARCH_FIELDS))
+        value = meta[field]
+        corrupted = rng.random() < WRONG_FILTER_SHARE
+        if corrupted:
+            value = rng.choice([v for v in SEARCH_FIELDS[field] if v != value])
         rows.append(
             {
                 "qid": q.qid,
                 "query": q.text,
-                "gold_doc_ids": sorted(q.gold_doc_ids),
+                "gold_doc_ids": gold,
                 "filter_predicate": {field: value},
                 "corrupted": corrupted,
                 "authorization_predicate": {"tenant": meta["tenant"]},
                 "eligible_gold_doc_ids": [
-                    d for d in sorted(q.gold_doc_ids) if synthesize(d)["tenant"] == meta["tenant"]
+                    d for d in gold if synthesize(d)["tenant"] == meta["tenant"]
                 ],
             }
         )
-    _write_jsonl(out, rows)
-    return out
-
-
-def build_generation(limit: int = 50) -> Path:
-    """SciFact evidence excerpts, NOT reviewed QA answers."""
-    out = settings.golden_dir / "generation.jsonl"
-    docs_by_id = {d.doc_id: d for d in scifact.documents()}
-    rows: list[dict] = []
-    for q in scifact.test_queries():
-        if len(rows) >= limit:
-            break
-        gold_id = sorted(q.gold_doc_ids)[0]
-        if gold_id not in docs_by_id:
-            continue
-        rows.append(
-            {
-                "qid": q.qid,
-                "query": q.text,
-                "gold_doc_ids": sorted(q.gold_doc_ids),
-                "evidence_excerpt": docs_by_id[gold_id].text,
-                "reference_status": "unreviewed_evidence_not_answer",
-            }
-        )
-    _write_jsonl(out, rows)
-    return out
+    return _write_jsonl(settings.golden_dir / "filter_aware.jsonl", rows)
 
 
 def build_all() -> dict[str, Path]:
-    return {
-        "retrieval": build_retrieval(),
-        "filter_aware": build_filter_aware(),
-        "generation": build_generation(),
-    }
+    return {"retrieval": build_retrieval(), "filter_aware": build_filter_aware()}
+
+
+def main() -> None:
+    for path in build_all().values():
+        print(f"{path.name}: {len(path.read_text().splitlines())} queries")
 
 
 if __name__ == "__main__":
-    paths = build_all()
-    for name, path in paths.items():
-        n = sum(1 for _ in path.open())
-        print(f"  {name}: {n:>4} rows -> {path}")
+    main()

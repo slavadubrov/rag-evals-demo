@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import time
 
+import pytest
+
 from rag_evals.evaluation.latency import Tracer, quantiles, summarise
 
 
@@ -9,10 +11,10 @@ def test_tracer_records_stage_times() -> None:
     t = Tracer()
     with t.stage("retrieve"):
         time.sleep(0.001)
-    with t.stage("generate"):
-        time.sleep(0.001)
-    by = t.by_stage()
-    assert "retrieve" in by and "generate" in by
+    with pytest.raises(TimeoutError), t.stage("generate"):
+        raise TimeoutError
+    assert [name for name, _ in t.events] == ["retrieve", "generate"]
+    assert t.events[0][1] >= 1
 
 
 def test_quantiles_monotonic() -> None:

@@ -1,9 +1,4 @@
-"""Reciprocal rank fusion tests.
-
-Reproduces the article's worked example (top-3: d3, d2, d1) and asserts
-the rank-only / score-agnostic property: fused order does not depend on
-the underlying retriever scores.
-"""
+"""Reciprocal rank fusion: the example of the article, and what the rule prefers."""
 
 from __future__ import annotations
 
@@ -28,12 +23,10 @@ def test_top1_score_matches_article() -> None:
     assert fused["d3"] == pytest.approx(1 / 61 + 1 / 62, abs=1e-6)
 
 
-def test_rank_only_property() -> None:
-    """Fused ordering depends only on rank, not raw scores. We exercise
-    this by reusing the same rankings: any 'score' is irrelevant.
-    """
-    a = ["x", "y", "z"]
-    b = ["y", "x", "z"]
-    fused1 = reciprocal_rank_fusion([a, b], k=60)
-    fused2 = reciprocal_rank_fusion([a, b], k=60)
-    assert fused1 == fused2
+def test_last_in_both_lists_beats_first_in_one() -> None:
+    """With 50 results per list and k = 60, any document in both lists comes first."""
+    dense = ["only dense", *(f"a{i}" for i in range(48)), "both"]
+    sparse = [*(f"b{i}" for i in range(49)), "both"]
+    fused = reciprocal_rank_fusion([dense, sparse])
+    assert fused[0] == ("both", pytest.approx(2 / 110))
+    assert fused[1] == ("only dense", pytest.approx(1 / 61))

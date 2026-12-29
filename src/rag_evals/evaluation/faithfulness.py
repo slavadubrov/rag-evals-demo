@@ -1,4 +1,8 @@
-"""Atomic claim support, with explicit invalid/no-claim states and an offline proxy."""
+"""Which share of the claims in an answer is supported by the context?
+
+A judge lists the claims and then checks each one. It must copy the sentence that supports the
+claim. If the copy is not in the context, the verdict is invalid and the answer gets no score.
+"""
 
 from __future__ import annotations
 
@@ -18,8 +22,6 @@ def _split_sentences(text: str) -> list[str]:
 
 def extract_claims(answer: str, *, llm: LLM | None = None) -> list[str]:
     llm = llm or LLM()
-    if llm.mode == "mock":
-        return _split_sentences(answer)
     result = llm.structured(
         json.dumps(
             {
@@ -80,7 +82,10 @@ def llm_verify(claims: list[str], context: str, *, llm: LLM | None = None) -> li
 
 
 def heuristic_verify(claims: list[str], context: str) -> list[ClaimVerdict]:
-    """Lexical diagnostic only: ignores negation, relations and semantic entailment."""
+    """Without a model: does each longer word of the claim occur in the context?
+
+    This misses a "not", and it rejects a true claim that uses other words.
+    """
     ctx = set(re.findall(r"[a-z]+", context.lower()))
     out = []
     for claim in claims:

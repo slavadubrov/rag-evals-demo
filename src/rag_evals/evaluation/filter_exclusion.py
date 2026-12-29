@@ -1,18 +1,7 @@
-"""Filter false-exclusion rate — the article's signature metric.
+"""How often does a metadata filter remove the right document before the search starts?
 
-A hard metadata filter can drop effective recall to zero without changing
-the standard retrieval metrics. The gold doc is excluded *before* ranking
-starts, so Recall@k computed over the survivor set can look fine.
-
-Two metric flavours live here:
-
-1. ``filter_false_exclusion_rate`` — the metric from the article. Pass a
-   list of queries with their (correct) filter predicates; we count how
-   many had their gold doc removed pre-retrieval.
-
-2. ``predicate_precision_recall`` — for systems where the predicate is
-   produced by an LLM extractor, treat the extractor as a classifier and
-   measure it against a labelled (query, correct predicate) set.
+``rate_against_survivors`` counts the queries whose relevant documents were all removed.
+``predicate_precision_recall`` compares filters that a model wrote with the right ones.
 """
 
 from __future__ import annotations
@@ -37,94 +26,46 @@ class FilterEvalResult:
     rows: list[FilterEvalRow]
 
 
-def filter_false_exclusion_rate(
-    queries: Iterable[dict],
-    survives: Callable[[dict, dict], bool],
-) -> FilterEvalResult:
-    """Compute the filter false-exclusion rate.
-
-    Each query is a dict with ``gold_doc_ids`` (iterable of strings) and
-    ``filter_predicate`` (the predicate that *was* applied — could be wrong).
-
-    ``survives(doc_meta, predicate) -> bool`` — domain-supplied callable
-    that says whether a given doc passes the predicate. For Qdrant-backed
-    runs, use ``QdrantStore.survivor_ids`` to materialise the survivor set
-    and pass a closure that just checks membership.
-
-    Returns the rate plus per-row reasons so callers can debug which
-    queries were silently broken.
-    """
-    rows: list[FilterEvalRow] = []
-    for q in queries:
-        if q.get("authorization_predicate") and "eligible_gold_doc_ids" not in q:
-            raise ValueError("Authorization requires explicit eligible gold")
-        gold = list(q.get("eligible_gold_doc_ids", q.get("gold_doc_ids")) or [])
-        if not gold:
-            rows.append(FilterEvalRow(qid=q["qid"], gold_excluded=False, reason="no-gold"))
-            continue
-        predicate = q.get("filter_predicate") or {}
-        authorization = q.get("authorization_predicate") or {}
-        if set(predicate) & set(authorization):
-            raise ValueError("Search predicates must not override authorization")
-        predicate = {**predicate, **authorization}
-        # `survives` takes the gold doc payload-shaped dict; here we
-        # interpret 'meta' as just the doc_id wrapped — the real Qdrant
-        # path uses survivor_ids. See ``rate_against_survivors`` below.
-        surviving = [d for d in gold if survives({"doc_id": d}, predicate)]
-        excluded = not surviving
-        rows.append(
-            FilterEvalRow(
-                qid=q["qid"],
-                gold_excluded=excluded,
-                reason="gold-not-in-survivors" if excluded else "gold-survives",
-            )
-        )
-    n_with_gold = sum(1 for r in rows if r.reason != "no-gold")
-    n_excluded = sum(1 for r in rows if r.gold_excluded)
-    rate = n_excluded / n_with_gold if n_with_gold else 0.0
-    return FilterEvalResult(rate=rate, n_queries=n_with_gold, n_excluded=n_excluded, rows=rows)
+def _full_predicate(row: dict) -> dict:
+    """The search filter plus the access filter, which the search must not change."""
+    predicate = row.get("filter_predicate") or {}
+    authorization = row.get("authorization_predicate") or {}
+    if authorization and "eligible_gold_doc_ids" not in row:
+        raise ValueError("Authorization requires explicit eligible gold")
+    if set(predicate) & set(authorization):
+        raise ValueError("Search predicates must not override authorization")
+    return {**predicate, **authorization}
 
 
 def rate_against_survivors(
     queries: Iterable[dict],
     survivors_for: Callable[[dict], set[str]],
 ) -> FilterEvalResult:
-    """Like ``filter_false_exclusion_rate`` but expects a function that
-    returns the *full survivor doc-id set* given a predicate dict.
+    """The false-exclusion rate over ``queries``.
 
-    This is the production path: pass in
-    ``lambda p: store.survivor_ids(p)`` for a real Qdrant collection.
+    ``survivors_for`` returns the ids of all documents that pass a filter. With an index, this
+    is ``QdrantStore.survivor_ids``. A document that the caller may not see is not a loss, so
+    only ``eligible_gold_doc_ids`` count. A query without one is left out of the rate.
     """
     rows: list[FilterEvalRow] = []
-    cache: dict[str, set[str]] = {}
+    survivors: dict[str, set[str]] = {}
     for q in queries:
-        if q.get("authorization_predicate") and "eligible_gold_doc_ids" not in q:
-            raise ValueError("Authorization requires explicit eligible gold")
+        predicate = _full_predicate(q)
         gold = set(q.get("eligible_gold_doc_ids", q.get("gold_doc_ids")) or [])
         if not gold:
-            rows.append(FilterEvalRow(qid=q["qid"], gold_excluded=False, reason="no-gold"))
+            rows.append(FilterEvalRow(q["qid"], False, "no-gold"))
             continue
-        predicate = q.get("filter_predicate") or {}
-        authorization = q.get("authorization_predicate") or {}
-        if set(predicate) & set(authorization):
-            raise ValueError("Search predicates must not override authorization")
-        predicate = {**predicate, **authorization}
         key = json.dumps(predicate, sort_keys=True)
-        if key not in cache:
-            cache[key] = survivors_for(predicate)
-        survivors = cache[key]
-        excluded = not bool(gold & survivors)
-        rows.append(
-            FilterEvalRow(
-                qid=q["qid"],
-                gold_excluded=excluded,
-                reason="gold-not-in-survivors" if excluded else "gold-survives",
-            )
-        )
-    n_with_gold = sum(1 for r in rows if r.reason != "no-gold")
-    n_excluded = sum(1 for r in rows if r.gold_excluded)
-    rate = n_excluded / n_with_gold if n_with_gold else 0.0
-    return FilterEvalResult(rate=rate, n_queries=n_with_gold, n_excluded=n_excluded, rows=rows)
+        if key not in survivors:
+            survivors[key] = survivors_for(predicate)
+        excluded = not gold & survivors[key]
+        reason = "gold-not-in-survivors" if excluded else "gold-survives"
+        rows.append(FilterEvalRow(q["qid"], excluded, reason))
+    n_queries = sum(r.reason != "no-gold" for r in rows)
+    n_excluded = sum(r.gold_excluded for r in rows)
+    return FilterEvalResult(
+        n_excluded / n_queries if n_queries else 0.0, n_queries, n_excluded, rows
+    )
 
 
 @dataclass
@@ -139,11 +80,10 @@ def predicate_precision_recall(
     predicted: list[dict[str, str]],
     gold: list[dict[str, str]],
 ) -> PredicateClassifierMetrics:
-    """Treat dynamic predicate extraction as a classification problem.
+    """Compare predicted filters with the right ones.
 
-    Each predicate is a dict {field: value}; we count exact (field,value)
-    matches as true positives. Field-only matches with wrong value count
-    as false positives + false negatives.
+    A filter is a dict {field: value}. Only an exact pair counts. The right field with a wrong
+    value is one false positive and one false negative.
     """
     if len(predicted) != len(gold):
         raise ValueError("predicted and gold must align")

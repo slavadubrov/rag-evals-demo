@@ -1,16 +1,10 @@
-"""Qdrant collection schema.
+"""Names and size of the two vectors in the collection.
 
-One collection, named vectors:
-- "dense": cosine similarity over bge-small-en-v1.5 (384 dims)
-- "sparse": Qdrant/bm25 sparse vectors
-
-Payload carries doc_id, title, text and the synthesized metadata.
+The payload of a point has doc_id, chunk_id, text, tenant, locale and domain.
 """
 
 from __future__ import annotations
 
-DENSE_VECTOR_NAME = "dense"
-SPARSE_VECTOR_NAME = "sparse"
+DENSE_VECTOR_NAME = "dense"  # cosine similarity
+SPARSE_VECTOR_NAME = "sparse"  # Qdrant/bm25; the collection computes the IDF part
 DENSE_DIM = 384  # bge-small-en-v1.5
-
-PAYLOAD_FIELDS = ("doc_id", "chunk_id", "title", "text", "tenant", "locale", "domain")

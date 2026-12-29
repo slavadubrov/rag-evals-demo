@@ -1,14 +1,9 @@
-"""Cross-encoder reranker (BAAI/bge-reranker-v2-m3 by default)."""
+"""Sort search results again with a cross-encoder. It needs `uv sync --extra rerank`."""
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 from rag_evals.config import settings
 from rag_evals.types import RetrievalHit
-
-if TYPE_CHECKING:
-    from sentence_transformers.base.modality_types import PairInput
 
 
 class CrossEncoderReranker:
@@ -27,8 +22,7 @@ class CrossEncoderReranker:
     ) -> list[RetrievalHit]:
         if not hits:
             return []
-        pairs: list[PairInput] = [(query, h.text or "") for h in hits]
-        scores = self.model.predict(pairs).tolist()
+        scores = self.model.predict([(query, h.text or "") for h in hits]).tolist()
         rescored = [
             RetrievalHit(
                 doc_id=h.doc_id,

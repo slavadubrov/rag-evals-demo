@@ -1,4 +1,8 @@
-"""Semantic context utility, nugget coverage and citation support via SGR."""
+"""Two questions for the judge: which expected facts does a text have, and do the cited passages
+support the answer?
+
+A "nugget" is one expected fact, written as a list of accepted wordings.
+"""
 
 from __future__ import annotations
 
@@ -34,9 +38,9 @@ def coverage(answer: str, nuggets: list[list[str]], judge: LLM) -> dict:
 
 
 def citation_support(answer: str, context: list[dict], judge: LLM) -> dict:
-    """Support of atomic claims by the union of explicitly cited passages.
+    """The share of claims that the cited passages support, taken together.
 
-    This measures citation-set support, not sentence-to-citation attribution.
+    It does not check that each sentence cites the right passage.
     """
     cited = set(extract_citations(answer))
     if not cited:

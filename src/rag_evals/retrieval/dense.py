@@ -1,4 +1,4 @@
-"""Dense retriever — embed query, top-k cosine search."""
+"""Dense search: embed the query and find the chunks with the most similar vectors."""
 
 from __future__ import annotations
 

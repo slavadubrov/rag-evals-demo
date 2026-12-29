@@ -1,4 +1,4 @@
-"""End-to-end RAG: query -> retrieve -> (rerank) -> generate."""
+"""One RAG answer: query -> retrieve -> (rerank) -> generate -> check the citations."""
 
 from __future__ import annotations
 
@@ -7,7 +7,6 @@ import re
 import time
 from collections.abc import Callable
 
-from rag_evals._mock_warning import is_mock, warn_mock_eval
 from rag_evals.evaluation.schemas import StrictModel
 from rag_evals.generation.llm import LLM
 from rag_evals.generation.prompts import RAG_SYSTEM, rag_user_prompt
@@ -46,36 +45,38 @@ def run_rag(
     if top_n_context <= 0:
         raise ValueError("top_n_context must be positive")
     llm = llm or LLM()
-    if is_mock(llm):
-        warn_mock_eval("generation.run_rag")
-    t0 = time.perf_counter()
+    started = time.perf_counter()
     hits = retrieve(query)
     if rerank is not None:
         hits = rerank(query, hits)
     context = hits[:top_n_context]
     prompt = rag_user_prompt(query, context)
-    if sgr:
-        result = llm.structured(
-            json.dumps(
-                {
-                    "question_and_context": prompt,
-                    "task": "Record concise evidence observations, then answer with bracketed citations. Abstain on missing or conflicting evidence.",
-                }
-            ),
-            GroundedAnswer,
-            system=RAG_SYSTEM,
-        )
-        if not set(result.cited_doc_ids) <= {h.doc_id for h in context}:
-            raise ValueError("SGR cited an unknown context ID")
-        answer = "I don't know." if result.abstain else result.answer
-        if not result.abstain and set(extract_citations(answer)) != set(result.cited_doc_ids):
-            raise ValueError("SGR citation fields disagree with answer")
-    else:
-        answer = llm.ask(prompt, system=RAG_SYSTEM)
+    answer = _grounded_answer(prompt, context, llm) if sgr else llm.ask(prompt, system=RAG_SYSTEM)
     return RAGAnswer(
         qid=qid,
         answer=answer,
         cited_doc_ids=extract_citations(answer),
         context=context,
-        latency_ms=(time.perf_counter() - t0) * 1000,
+        latency_ms=(time.perf_counter() - started) * 1000,
     )
+
+
+def _grounded_answer(prompt: str, context: list[RetrievalHit], llm: LLM) -> str:
+    """Ask for observations, answer and citations in one schema, and reject unknown citations."""
+    result = llm.structured(
+        json.dumps(
+            {
+                "question_and_context": prompt,
+                "task": "Record concise evidence observations, then answer with bracketed citations. Abstain on missing or conflicting evidence.",
+            }
+        ),
+        GroundedAnswer,
+        system=RAG_SYSTEM,
+    )
+    if not set(result.cited_doc_ids) <= {h.doc_id for h in context}:
+        raise ValueError("The answer cites an unknown document")
+    if result.abstain:
+        return "I don't know."
+    if set(extract_citations(result.answer)) != set(result.cited_doc_ids):
+        raise ValueError("The citations in the text and in cited_doc_ids differ")
+    return result.answer

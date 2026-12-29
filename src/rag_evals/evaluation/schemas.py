@@ -1,4 +1,8 @@
-"""Versioned SGR contracts: evidence observations precede bounded decisions."""
+"""The reply formats of the judge.
+
+Evidence comes before the decision in each schema, because a model writes the fields in this
+order. This is called schema-guided reasoning (SGR).
+"""
 
 from typing import Literal
 

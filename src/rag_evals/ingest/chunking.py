@@ -1,8 +1,4 @@
-"""Chunkers.
-
-Recursive splitter is the article's general-purpose default. Structural
-splitter exploits headings/paragraphs when present.
-"""
+"""Cut documents into chunks: by size, or at headings."""
 
 from __future__ import annotations
 
@@ -12,8 +8,11 @@ from itertools import pairwise
 
 from rag_evals.types import Chunk, Document
 
+CHARS_PER_TOKEN = 4  # an estimate; use a tokenizer if the model has a hard limit
+
 
 def _split_position(text: str, lower: int, end: int, separators: tuple[str, ...]) -> int:
+    """The end of the last separator between ``lower`` and ``end``, else ``end``."""
     for sep in separators:
         cut = text.rfind(sep, lower, end)
         if cut >= 0:
@@ -28,18 +27,17 @@ def recursive_split(
     overlap_tokens: int = 32,
     separators: tuple[str, ...] = ("\n\n", "\n", ". ", " "),
 ) -> list[str]:
-    """Article default: 400-512 tokens recursive with ~10-20% overlap.
+    """Cut the text into pieces of at most ``target_tokens``, each overlapping the one before.
 
-    Returns a list of chunk strings. Greedy: walks separators in priority
-    order, splits the longest pieces, then merges adjacent fragments back
-    up to ``target_tokens``.
+    A cut goes to the last paragraph end in the second half of the piece. If there is none, it
+    goes to the last line end, sentence end or space.
     """
     if not 0 <= overlap_tokens < target_tokens:
         raise ValueError("Require target_tokens > 0 and 0 <= overlap_tokens < target_tokens")
     if any(not sep for sep in separators):
         raise ValueError("Separators must be nonempty")
-    # ponytail: character budget approximates tokens; use a tokenizer for hard model limits.
-    target_chars, overlap_chars = target_tokens * 4, overlap_tokens * 4
+    target_chars = target_tokens * CHARS_PER_TOKEN
+    overlap_chars = overlap_tokens * CHARS_PER_TOKEN
     chunks: list[str] = []
     start = 0
     while start < len(text):
@@ -59,23 +57,16 @@ _HEADING_RE = re.compile(r"(?m)^(#{1,6}\s+.+|[A-Z][A-Z0-9 \-]{4,}$)")
 
 
 def structural_split(text: str, target_tokens: int = 256) -> list[str]:
-    """Split on Markdown headings and ALL-CAPS lines, then recurse if a
-    section is larger than ``target_tokens``.
-    """
+    """Cut at Markdown headings and at lines in capitals. Cut a longer section by size."""
     if target_tokens <= 0:
         raise ValueError("target_tokens must be positive")
-    boundaries = [m.start() for m in _HEADING_RE.finditer(text)]
-    if not boundaries:
-        return recursive_split(text, target_tokens=target_tokens, overlap_tokens=0)
-    boundaries = sorted({0, *boundaries, len(text)})
-    sections = [text[a:b].strip() for a, b in pairwise(boundaries)]
+    boundaries = sorted({0, *(m.start() for m in _HEADING_RE.finditer(text)), len(text)})
     out: list[str] = []
-    for section in sections:
-        if not section:
-            continue
-        if len(section) > 4 * target_tokens:
+    for start, end in pairwise(boundaries):
+        section = text[start:end].strip()
+        if len(section) > target_tokens * CHARS_PER_TOKEN:
             out.extend(recursive_split(section, target_tokens=target_tokens, overlap_tokens=0))
-        else:
+        elif section:
             out.append(section)
     return out
 
@@ -87,6 +78,7 @@ def chunk_documents(
     target_tokens: int = 256,
     overlap_tokens: int = 32,
 ) -> list[Chunk]:
+    """Chunk each document with its title in front of the text."""
     if strategy not in {"recursive", "structural"}:
         raise ValueError(f"Unknown chunk strategy: {strategy}")
     out: list[Chunk] = []

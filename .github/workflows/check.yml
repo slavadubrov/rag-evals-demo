@@ -5,17 +5,12 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    env:
-      RAG_EVALS_BACKEND: mock
+    strategy:
+      matrix:
+        python: ['3.12', '3.14']
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
         with:
-          python-version: '3.12'
-      - name: Install Pillow build dependencies
-        run: sudo apt-get update && sudo apt-get install -y libjpeg-dev zlib1g-dev
-      - run: uv sync --frozen --extra dev
-      - run: make lint
-      - run: uv run python -m ruff format --check src tests
-      - run: make test
-      - run: uv run python -m rag_evals.evaluation.runner --suite offline --report report/offline.md
+          python-version: ${{ matrix.python }}
+      - run: make setup lint types test offline

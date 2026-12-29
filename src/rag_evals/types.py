@@ -39,14 +39,6 @@ class RetrievalHit:
 
 
 @dataclass
-class RetrievalResult:
-    qid: str
-    hits: list[RetrievalHit]
-    filter_predicates: dict[str, Any] = field(default_factory=dict)
-    latency_ms: float = 0.0
-
-
-@dataclass
 class RAGAnswer:
     qid: str
     answer: str
